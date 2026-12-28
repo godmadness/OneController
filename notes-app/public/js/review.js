@@ -57,11 +57,13 @@ function cardFor(note) {
 }
 
 export function retryButton(pageId) {
-  const again = async () => {
+  const again = async ({ target }) => {
+    target.disabled = true;
     try {
       await change(`/api/pages/${pageId}/retry`);
     } catch (error) {
       toast(error.message);
+      target.disabled = false;
     }
   };
   return h('button', { class: 'quiet-button', onclick: again }, 'Посмотреть ещё раз');

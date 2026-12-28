@@ -160,6 +160,14 @@ const checks = {
     assert.match(await page.locator('.answer .source').innerText(), /Волны\s+рисунок с волнами/);
     const [, , question] = await page.evaluate(() => window.asked);
     assert.match(question.prompt, new RegExp(`Picture 1 is the page of ${note.id}\\.`));
+
+    // Another look that comes to nothing says why, and what was seen before stays.
+    await page.click('.answer .source');
+    await page.evaluate(() => window.answers.push({ code: 'rate_limited', message: 'later' }));
+    await page.getByRole('button', { name: 'Посмотреть ещё раз' }).click();
+    await page.getByText('Лимит Claude на сейчас кончился').waitFor();
+    assert.equal(await page.locator('.seen li').count(), 2);
+    assert.equal(await page.getByRole('button', { name: 'Посмотреть ещё раз' }).count(), 1);
     assert.deepEqual(page.faults, []);
   },
 

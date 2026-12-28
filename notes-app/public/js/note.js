@@ -79,10 +79,10 @@ export class NoteView {
     this.#part('sorting', [note.id, note.title, note.topic, note.sure, note.doubt, page.state, page.problem], () =>
       waiting ? h('p', { class: 'hint' }, 'Лист сохранён, ИИ на него смотрит.') : this.#sorting(note, page),
     );
-    this.#part('rest', [note, waiting, siblings, similar, library.topics], () => {
+    this.#part('rest', [note, waiting, page.problem, siblings, similar, library.topics], () => {
       const listOf = (name, notes) => notes.length > 0 && h('section', {}, h('h2', {}, name), notes.map(noteLink));
       return [
-        page.kind !== 'text' && !waiting && !page.problem && this.#seen(note, page),
+        page.kind !== 'text' && !waiting && note.text && this.#seen(note, page),
         listOf('На этом же листе', siblings),
         listOf('Похожие', similar),
         !waiting && this.#division(note, page, siblings),
@@ -105,20 +105,19 @@ export class NoteView {
 
   /** Unsure notes come with the form open. The rest can be corrected too. */
   #sorting(note, page) {
-    if (!note.sure) {
-      return [h('p', { class: 'doubt' }, page.problem ?? note.doubt), page.problem && retryButton(page.id), labelForm(note.id)];
-    }
+    const trouble = page.problem && [h('p', { class: 'doubt' }, page.problem), retryButton(page.id)];
+    if (!note.sure) return [trouble ?? h('p', { class: 'doubt' }, note.doubt), labelForm(note.id)];
     const fix = h('button', { class: 'quiet-button' }, 'Исправить заголовок или тему');
     fix.onclick = () => {
       const form = labelForm(note.id, { saved: () => form.replaceWith(fix) });
       fix.replaceWith(form);
     };
-    return fix;
+    return [trouble, fix];
   }
 
   /** What the page tells, in the reader's words. The page itself is right beside it. */
   #seen(note, page) {
-    const again = h('button', { class: 'quiet-button', onclick: act(page, 'retry') }, 'Посмотреть ещё раз');
+    const again = !page.problem && retryButton(page.id); // a problem comes with this button
     return h('section', { class: 'seen' }, h('h2', {}, 'Что на листе'), paragraphsOf(note.text), again);
   }
 
