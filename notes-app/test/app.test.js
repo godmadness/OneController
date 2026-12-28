@@ -119,13 +119,14 @@ describe('with a key', () => {
   const headers = [];
 
   before(async () => {
-    const note = { about: 'E = mc²', points: [], title: 'Энергия покоя', topic: 'Физика', related: [], doubt: '', sure: true };
+    const note = { text: '', title: 'Энергия покоя', topic: 'Физика', related: [], doubt: '', sure: true };
     api = http.createServer(async (request, response) => {
       headers.push(request.headers);
       let body = '';
       for await (const chunk of request) body += chunk;
-      const isReading = 'notes' in JSON.parse(body).output_config.format.schema.properties;
-      const text = JSON.stringify(isReading ? { notes: [note] } : { answer: [{ text: 'Ответ', from: [] }] });
+      const { format } = JSON.parse(body).output_config;
+      const answers = { notes: [note], answer: [{ text: 'Ответ', from: [] }] };
+      const text = format ? JSON.stringify(answers) : 'Формула энергии покоя, E = mc².';
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ content: [{ type: 'text', text }], stop_reason: 'end_turn' }));
     });
@@ -141,7 +142,8 @@ describe('with a key', () => {
     const picture = new Blob([PNG], { type: 'image/png' });
     const { id } = await (await post(`${app.url}/api/pages`, page({ from: 'sheet', original: picture, reading: picture }))).json();
     const library = await read(app.url);
-    assert.deepEqual([library.reader, library.notes[0].title], ['claude-look', 'Энергия покоя']);
+    assert.equal(library.reader, 'claude-look');
+    assert.deepEqual([library.notes[0].title, library.notes[0].text], ['Энергия покоя', 'Формула энергии покоя, E = mc².']);
     assert.equal(headers[0].authorization, `Bearer ${KEY}`);
 
     const files = (await readdir(path.join(HOME, 'public'), { recursive: true, withFileTypes: true }))

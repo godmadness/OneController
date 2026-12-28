@@ -53,13 +53,15 @@ function claudeFor(answers) {
     const { width, height } = await createImageBitmap(blob);
     return { width, height, type: blob.type };
   };
-  const json = async (prompt, { images = [], ...options }) => {
+  const next = async (prompt, { images = [], ...options }) => {
     window.asked.push({ prompt, options, images: await Promise.all(images.map(sizeOf)) });
     const answer = window.answers.shift();
     if (answer.code) throw answer;
     return answer;
   };
-  window.claude = { use: async (name) => (name === 'sample' ? { json } : null) };
+  const sample = async (prompt, options) => ({ text: await next(prompt, options), truncated: false });
+  sample.json = next;
+  window.claude = { use: async (name) => (name === 'sample' ? sample : null) };
 }
 
 async function visit(context, answers) {
@@ -122,39 +124,47 @@ async function draw(page, { lines = 7, wide = 1000 } = {}) {
   await finish(page);
 }
 
-const reading = async (page) => {
-  await page.waitForFunction(() => fetch('/api/library').then((answer) => answer.json()).then(({ pages }) => pages.every((each) => each.state !== 'waiting')));
-  const { pages, notes } = await library(page);
-  return { page: pages.at(-1), note: notes.at(-1) };
-};
-const SEEN = { about: 'Конспект про волны.', points: ['Рисунок: семь волн.', 'Стрелка ведёт к гребню.'], title: 'Волны', topic: 'Физика', related: ['n2', 'n999'], doubt: '', sure: true };
+/** The newest page and its note, once nothing waits to be read. */
+async function reading(page) {
+  for (let tries = 0; tries < 100; tries++) {
+    const { pages, notes } = await library(page);
+    if (pages.every(({ state }) => state !== 'waiting')) return { page: pages.at(-1), note: notes.at(-1) };
+    await page.waitForTimeout(50);
+  }
+  throw new Error('a page is still waiting');
+}
+
+const SEEN = 'Конспект про волны.\n• Рисунок: семь волн.\n• Стрелка ведёт к гребню.';
+const FILED = { notes: [{ title: 'Волны', topic: 'Физика', related: ['n2', 'n999'], doubt: '', sure: true }] };
 
 const checks = {
   async 'Claude looks at the whole page and at its halves, and the note says what is on it'() {
-    const page = await visit(await newVisitor(), [{ notes: [SEEN] }, { answer: [{ text: 'Семь волн.', from: [{ note: 'n37', shows: 'рисунок с волнами' }] }] }]);
+    const page = await visit(await newVisitor(), [SEEN, FILED, { answer: [{ text: 'Семь волн.', from: [{ note: 'n37', shows: 'рисунок с волнами' }] }] }]);
     await draw(page);
     const { note } = await reading(page);
-    assert.deepEqual([note.title, note.text, note.links], ['Волны', 'Конспект про волны.\n• Рисунок: семь волн.\n• Стрелка ведёт к гребню.', ['n2']]);
-    const [{ images, options, prompt }] = await page.evaluate(() => window.asked);
+    assert.deepEqual([note.title, note.text, note.links], ['Волны', SEEN, ['n2']]);
+    const [{ images, options, prompt }, filing] = await page.evaluate(() => window.asked);
     assert.deepEqual([options.model, options.effort, options.cache], ['claude-haiku-5-5', 'high', false]);
+    assert.doesNotMatch(prompt, /JSON|earlier_notes/);
+    assert.deepEqual([filing.images.length, filing.prompt.includes(SEEN)], [0, true]);
     assert.equal(images.length, 3);
     for (const { width, height } of images.slice(1)) assert.ok(Math.ceil(width / 28) * Math.ceil(height / 28) <= 1568 && Math.max(width, height) <= 1568);
     assert.match(prompt, /Picture 1 is the whole page\. The 2 pictures after it show its left and its right half/);
 
     await page.evaluate((id) => (location.hash = `#/note/${id}`), note.id);
     await page.getByRole('heading', { name: 'Что на листе' }).waitFor();
-    assert.deepEqual(await page.locator('.seen li').allInnerTexts(), SEEN.points);
+    assert.deepEqual(await page.locator('.seen li').allInnerTexts(), ['Рисунок: семь волн.', 'Стрелка ведёт к гребню.']);
     await page.click('#tab-ask');
     await page.fill('#ask textarea', 'сколько волн я нарисовал?');
     await page.click('#ask .send');
     assert.match(await page.locator('.answer .source').innerText(), /Волны\s+рисунок с волнами/);
-    const [, question] = await page.evaluate(() => window.asked);
+    const [, , question] = await page.evaluate(() => window.asked);
     assert.match(question.prompt, new RegExp(`Picture 1 is the page of ${note.id}\\.`));
     assert.deepEqual(page.faults, []);
   },
 
   async 'a short note goes in as it is'() {
-    const page = await visit(await newVisitor(), [{ notes: [SEEN] }]);
+    const page = await visit(await newVisitor(), [SEEN, FILED]);
     await draw(page, { lines: 1, wide: 300 });
     await reading(page);
     const [{ images, prompt }] = await page.evaluate(() => window.asked);
@@ -168,7 +178,7 @@ const checks = {
     await draw(page);
     assert.match((await reading(page)).page.problem, /здесь он недоступен/);
     await page.close();
-    const later = await visit(context, [{ notes: [SEEN] }]);
+    const later = await visit(context, [SEEN, FILED]);
     assert.equal((await reading(later)).note.title, 'Волны');
     await later.close();
     const last = await visit(context, []);
@@ -178,17 +188,19 @@ const checks = {
 
   async 'a page that was only copied out gets a proper look, and keeps the old text if Claude is busy'() {
     const context = await newVisitor();
-    const page = await visit(context, [{ notes: [{ ...SEEN, about: 'Старое', points: [] }] }]);
+    const page = await visit(context, ['Старое', FILED, 'Второе старое', FILED]);
+    await draw(page);
     await draw(page);
     await reading(page);
     await page.evaluate(readBy, 'page');
     await page.close();
     const busy = await visit(context, [{ code: 'rate_limited', message: 'later' }]);
     const { page: still, note } = await reading(busy);
-    assert.deepEqual([still.state, note.text], ['done', 'Старое']);
+    assert.deepEqual([still.state, note.text], ['done', 'Второе старое']);
+    assert.equal(await busy.evaluate(() => window.asked.length), 1); // the second page doesn't push after a refusal
     await busy.close();
-    const calm = await visit(context, [{ notes: [SEEN] }]);
-    assert.match((await reading(calm)).note.text, /^Конспект про волны/);
+    const calm = await visit(context, [SEEN, FILED, SEEN, FILED]);
+    assert.equal((await reading(calm)).note.text, SEEN);
   },
 
   async 'a connection lost in the background is made again, unnoticed'() {

@@ -4,6 +4,7 @@
 import { withParts } from './closer.js';
 
 const MOST_PICTURES = 4; // in one request
+const REST = 60_000; // ms without requests once the limit is used up
 
 // Refused for good, by the person or by the place the page is shown in.
 const NO = new Set(['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable']);
@@ -20,6 +21,7 @@ export default class SampleClient {
   static APIConnectionError = class extends Error {};
 
   #sample;
+  #restUntil = 0;
   saidNo = false; // to the last request
 
   constructor(sample) {
@@ -31,18 +33,26 @@ export default class SampleClient {
       const pictures = content.filter(({ type }) => type === 'image').map(({ source }) => blobOf(source));
       const { images, said } = pictures.length === 1 ? await withParts(pictures[0]) : { images: pictures.slice(0, MOST_PICTURES) };
       const texts = content.filter(({ type }) => type === 'text').map(({ text }) => text);
-      const form = `Reply with only a JSON object that fits this JSON Schema:\n${JSON.stringify(format.schema)}`;
+      const form = format && `Reply with only a JSON object that fits this JSON Schema:\n${JSON.stringify(format.schema)}`;
       const prompt = [system, said, ...texts, form].filter(Boolean).join('\n\n');
       try {
+        if (Date.now() < this.#restUntil) throw { code: 'rate_limited', message: 'not asked again yet' };
         // Without the cache, because «Посмотреть ещё раз» has to look again.
-        const value = await this.#sample.json(prompt, { model, effort, cache: false, ...(images.length && { images }) });
-        return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(shaped(format.schema, value)) }] };
+        const options = { model, effort, cache: false, ...(images.length && { images }) };
+        if (format) return answered(JSON.stringify(shaped(format.schema, await this.#sample.json(prompt, options))));
+        const { text, truncated } = await this.#sample(prompt, options);
+        return answered(text, truncated);
       } catch ({ code, message }) {
+        if (code === 'rate_limited' && Date.now() >= this.#restUntil) this.#restUntil = Date.now() + REST;
         this.saidNo = NO.has(code);
         throw Object.assign(new Error(`${code}: ${message}`), { forPerson: TROUBLE[code] ?? 'Claude не ответил. Попробуй ещё раз.' });
       }
     },
   };
+}
+
+function answered(text, cut = false) {
+  return { stop_reason: cut ? 'max_tokens' : 'end_turn', content: [{ type: 'text', text }] };
 }
 
 /** The API holds Claude to the schema. Here nothing does, so what comes back is put into its shape. */

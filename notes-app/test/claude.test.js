@@ -11,8 +11,7 @@ import { createClaude } from '../server/ai/claude.js';
 const PNG = { type: 'image/png', bytes: new Uint8Array([137, 80, 78, 71]) };
 const PAGE = { typed: '', image: PNG, topics: [], examples: [], known: [], labels: null, parts: null };
 const FILED = { title: 'Второй закон', topic: 'Физика', related: [], doubt: '', sure: true };
-const SEEN = { about: 'Конспект: F = ma.', points: ['Рисунок: брусок на склоне.', 'К четвергу: задачи 12, 15'], ...FILED };
-const NOTE = { text: 'Конспект: F = ma.\n• Рисунок: брусок на склоне.\n• К четвергу: задачи 12, 15', ...FILED };
+const SEEN = 'Конспект: F = ma.\n• Рисунок: брусок на склоне.\n• К четвергу: задачи 12, 15';
 
 let server;
 let claude;
@@ -43,66 +42,102 @@ const message = (content, stop_reason = 'end_turn') => ({
 });
 const text = (value) => ({ type: 'text', text: value });
 const thinking = { type: 'thinking', thinking: '', signature: 'sig' };
+const seen = (said) => message([thinking, text(said)]);
 const filed = (...notes) => message([thinking, text(JSON.stringify({ notes }))]);
 const failure = (status, type, said) => ({ status, body: { type: 'error', error: { type, message: said } } });
 const textIn = (request) => request.body.messages[0].content.filter((block) => block.type === 'text').map((block) => block.text).join('\n\n');
 
 describe('looking at a page', () => {
-  test('sends the picture and gets back what the page tells, also when thinking comes first', async () => {
-    answers = [filed(SEEN)];
-    assert.deepEqual(await claude.read(PAGE), { notes: [NOTE] });
+  const picturesIn = ({ body }) => body.messages[0].content.filter((block) => block.type === 'image');
+  const NOTEBOOK = {
+    topics: ['Физика', 'История'],
+    examples: [
+      { kind: 'label', text: 'p = mv', title: 'Импульс', topic: 'Физика', was: { title: 'Формула', topic: 'Математика' } },
+      { kind: 'split', text: 'два дела сразу', title: '', topic: '' },
+      { kind: 'join', text: 'одна тема', title: 'Одна', topic: 'Физика', was: { titles: ['А', 'Б'], topics: ['', ''] } },
+    ],
+    known: [{ id: 'n7', title: 'Третий закон', topic: 'Физика', text: 'Сила действия\nравна силе противодействия', sure: true }],
+  };
 
-    const [{ url, headers, body }] = asked;
-    assert.equal(url, '/v1/messages');
-    assert.equal(headers.authorization, 'Bearer test-key');
-    assert.equal(body.model, 'claude-haiku-5-5');
-    assert.equal(body.output_config.format.type, 'json_schema');
-    assert.deepEqual(body.messages[0].content[0], {
+  test('shows the picture first, and files what was seen afterwards', async () => {
+    answers = [seen(SEEN), filed(FILED)];
+    assert.deepEqual(await claude.read(PAGE), { notes: [{ text: SEEN, ...FILED }] });
+
+    const [look, file] = asked;
+    for (const { url, headers, body } of asked) {
+      assert.equal(url, '/v1/messages');
+      assert.equal(headers.authorization, 'Bearer test-key');
+      assert.equal(body.model, 'claude-haiku-5-5');
+      for (const refused of ['temperature', 'top_p', 'top_k', 'thinking']) assert.equal(refused in body, false);
+    }
+    assert.deepEqual(look.body.output_config, { effort: 'high' });
+    assert.deepEqual(look.body.messages[0].content[0], {
       type: 'image',
       source: { type: 'base64', media_type: 'image/png', data: Buffer.from(PNG.bytes).toString('base64') },
     });
-    for (const refused of ['temperature', 'top_p', 'top_k', 'thinking']) assert.equal(refused in body, false);
+    assert.equal(file.body.output_config.format.type, 'json_schema');
+    assert.deepEqual(picturesIn(file), []);
+    assert.ok(textIn(file).includes(`<part_1>\n${SEEN}\n</part_1>`));
   });
 
   test('asks for the meaning of the page with its drawings, not for a typed copy', async () => {
-    answers = [filed(SEEN)];
+    answers = [seen(SEEN), filed(FILED)];
     await claude.read(PAGE);
-    const { system, output_config: { format } } = asked[0].body;
+    const { system } = asked[0].body;
     assert.match(system, /photo of a diary page/);
     assert.match(system, /drawings, diagrams, tables/);
     assert.doesNotMatch(system, /word for word/);
-    assert.deepEqual(Object.keys(format.schema.properties.notes.items.properties).slice(0, 2), ['about', 'points']);
   });
 
-  test('shows the topics, the corrections and the earlier notes', async () => {
-    answers = [filed(SEEN)];
-    await claude.read({
-      ...PAGE,
-      topics: ['Физика', 'История'],
-      examples: [
-        { kind: 'label', text: 'p = mv', title: 'Импульс', topic: 'Физика', was: { title: 'Формула', topic: 'Математика' } },
-        { kind: 'split', text: 'два дела сразу', title: '', topic: '' },
-        { kind: 'join', text: 'одна тема', title: 'Одна', topic: 'Физика', was: { titles: ['А', 'Б'], topics: ['', ''] } },
-      ],
-      known: [{ id: 'n7', title: 'Третий закон', topic: 'Физика', text: 'Сила действия\nравна силе противодействия', sure: true }],
-    });
-    const said = textIn(asked[0]);
+  test('keeps the notebook out of the look, and brings it in for filing', async () => {
+    answers = [seen(SEEN), filed(FILED)];
+    await claude.read({ ...PAGE, ...NOTEBOOK });
+    assert.doesNotMatch(JSON.stringify(asked[0].body), /История|Импульс|Третий закон/);
+
+    const said = textIn(asked[1]);
     assert.match(said, /<topics>\nФизика\nИстория\n<\/topics>/);
     assert.match(said, /"page":"p = mv","title":"Импульс","topic":"Физика","instead_of":\{"title":"Формула","topic":"Математика"\}/);
     assert.match(said, /"decision":"two notes, not one"/);
     assert.match(said, /"decision":"one note, not to be divided"/);
     assert.match(said, /"id":"n7","topic":"Физика","title":"Третий закон","begins":"Сила действия\\nравна силе противодействия"/);
-    assert.match(said, /<typed_text>\nnone\n<\/typed_text>/);
+  });
+
+  test('makes two notes of a page with two subjects, and tidies what a small model leaves behind', async () => {
+    const said = 'Законы Ньютона.\n- **Второй:** F = ma\n\n---\n\n## Покупки\n* Мел\n';
+    answers = [seen(said), filed(FILED, { ...FILED, title: 'Покупки', topic: 'Дела' })];
+    const { notes } = await claude.read(PAGE);
+    assert.deepEqual(
+      notes.map(({ title, text }) => [title, text]),
+      [
+        ['Второй закон', 'Законы Ньютона.\n• Второй: F = ma'],
+        ['Покупки', 'Покупки\n• Мел'],
+      ],
+    );
+    assert.match(textIn(asked[1]), /<part_2>\nПокупки\n• Мел\n<\/part_2>/);
+  });
+
+  test('a part that was left out while filing goes to the person', async () => {
+    answers = [seen('Физика\n---\nПокупки'), filed(FILED)];
+    const { notes } = await claude.read(PAGE);
+    assert.deepEqual([notes[1].text, notes[1].sure, notes[1].title], ['Покупки', false, '']);
+    assert.match(notes[1].doubt, /к какой теме/);
   });
 
   test('says how many notes there are once the person has decided it', async () => {
-    answers = [filed(SEEN, SEEN), filed(SEEN), filed(SEEN)];
-    await claude.read({ ...PAGE, parts: 2 });
-    await claude.read({ ...PAGE, parts: 1 });
+    answers = [seen('А\n---\nБ'), filed(FILED, FILED), seen('А\n---\nБ'), filed(FILED), seen('А'), filed(FILED)];
+    assert.equal((await claude.read({ ...PAGE, parts: 2 })).notes.length, 2);
+    const { notes } = await claude.read({ ...PAGE, parts: 1 });
+    assert.deepEqual(notes.map((note) => note.text), ['А\nБ']); // it was told one, whatever it saw
     await claude.read({ ...PAGE, parts: 1, labels: [{ title: 'Моё', topic: 'Моя тема' }] });
     assert.match(textIn(asked[0]), /exactly 2 notes/);
-    assert.match(textIn(asked[1]), /exactly one note/);
-    assert.match(textIn(asked[2]), /already named[^\n]*\n\{"title":"Моё","topic":"Моя тема"\}/);
+    assert.match(textIn(asked[2]), /exactly one note/);
+    assert.match(textIn(asked[5]), /already named[^\n]*\n\{"title":"Моё","topic":"Моя тема"\}/);
+  });
+
+  test('knows what was typed on a page with a drawing', async () => {
+    answers = [seen(SEEN), filed(FILED)];
+    await claude.read({ ...PAGE, typed: 'Кинетическая энергия\n' });
+    assert.match(textIn(asked[0]), /<typed_text>\nКинетическая энергия\n<\/typed_text>/);
   });
 
   test('keeps typed text as it was typed', async () => {
@@ -110,7 +145,8 @@ describe('looking at a page', () => {
     answers = [filed({ ...FILED, text: '' })];
     const { notes } = await claude.read({ ...PAGE, typed, image: null });
     assert.equal(notes[0].text, typed);
-    assert.equal(asked[0].body.messages[0].content.length, 1);
+    assert.equal(asked.length, 1); // there is nothing to look at
+    assert.match(textIn(asked[0]), /<typed_page>\nКинетичиская  энергия\n\nс ошипкой\n<\/typed_page>/);
   });
 
   test('takes the parts from the model when a typed page holds two subjects', async () => {
@@ -189,8 +225,8 @@ describe('answering a question', () => {
 });
 
 describe('when something goes wrong', () => {
-  const said = async (answer, times = 1) => {
-    answers = Array(times).fill(answer);
+  const said = async (...given) => {
+    answers = given;
     return claude.read(PAGE).then(
       () => assert.fail('should have been refused'),
       (error) => error.forPerson,
@@ -199,21 +235,23 @@ describe('when something goes wrong', () => {
 
   test('the person gets a reason, not a stack trace', async () => {
     assert.match(await said(message([], 'refusal')), /отказался/);
-    assert.match(await said(message([text('{"notes": [')], 'max_tokens')), /Слишком длинно/);
-    assert.match(await said(message([text('{}')], 'schema_enforcement_failed')), /непонятно/);
-    assert.match(await said(message([text('не JSON')])), /непонятно/);
-    assert.match(await said(filed({ ...SEEN, about: ' ', points: [''] })), /непонятно/);
+    assert.match(await said(message([text('Конспект')], 'max_tokens')), /Слишком длинно/);
+    assert.match(await said(message([text(' \n---\n ')])), /непонятно/);
+    assert.match(await said(seen(SEEN), message([text('{}')], 'schema_enforcement_failed')), /непонятно/);
+    assert.match(await said(seen(SEEN), message([text('не JSON')])), /непонятно/);
     assert.match(await said(failure(401, 'authentication_error', 'invalid x-api-key')), /не принял ключ/);
     assert.match(await said(failure(400, 'invalid_request_error', 'Your credit balance is too low')), /кончились деньги/);
     assert.match(await said(failure(400, 'invalid_request_error', 'bad image')), /не смог/);
   });
 
   test('a busy API is tried again before giving up', async () => {
-    answers = [failure(529, 'overloaded_error', 'Overloaded'), filed(SEEN)];
-    assert.equal((await claude.read(PAGE)).notes[0].title, NOTE.title);
-    assert.equal(asked.length, 2);
-    assert.match(await said(failure(529, 'overloaded_error', 'Overloaded'), 3), /перегружен/);
-    assert.match(await said(failure(429, 'rate_limit_error', 'Slow down'), 3), /много запросов/);
+    const busy = failure(529, 'overloaded_error', 'Overloaded');
+    const slowDown = failure(429, 'rate_limit_error', 'Slow down');
+    answers = [busy, seen(SEEN), busy, filed(FILED)];
+    assert.equal((await claude.read(PAGE)).notes[0].title, FILED.title);
+    assert.equal(asked.length, 4);
+    assert.match(await said(busy, busy, busy), /перегружен/);
+    assert.match(await said(slowDown, slowDown, slowDown), /много запросов/);
   });
 
   test('no connection is told apart from a bad answer', async () => {
