@@ -103,7 +103,7 @@ describe('looking at a page', () => {
   });
 
   test('makes two notes of a page with two subjects, and tidies what a small model leaves behind', async () => {
-    const said = 'Законы Ньютона.\n- **Второй:** F = ma\n\n---\n\n## Покупки\n* Мел\n';
+    const said = 'Законы Ньютона.\n\n---\n\n- **Второй:** F = ma\n\n**ANOTHER SUBJECT**\n\n## Покупки\n* Мел\n';
     answers = [seen(said), filed(FILED, { ...FILED, title: 'Покупки', topic: 'Дела' })];
     const { notes } = await claude.read(PAGE);
     assert.deepEqual(
@@ -117,14 +117,15 @@ describe('looking at a page', () => {
   });
 
   test('a part that was left out while filing goes to the person', async () => {
-    answers = [seen('Физика\n---\nПокупки'), filed(FILED)];
+    answers = [seen('Физика\nANOTHER SUBJECT\nПокупки'), filed(FILED)];
     const { notes } = await claude.read(PAGE);
     assert.deepEqual([notes[1].text, notes[1].sure, notes[1].title], ['Покупки', false, '']);
     assert.match(notes[1].doubt, /к какой теме/);
   });
 
   test('says how many notes there are once the person has decided it', async () => {
-    answers = [seen('А\n---\nБ'), filed(FILED, FILED), seen('А\n---\nБ'), filed(FILED), seen('А'), filed(FILED)];
+    const two = seen('А\nAnother subject:\nБ');
+    answers = [two, filed(FILED, FILED), two, filed(FILED), seen('А'), filed(FILED)];
     assert.equal((await claude.read({ ...PAGE, parts: 2 })).notes.length, 2);
     const { notes } = await claude.read({ ...PAGE, parts: 1 });
     assert.deepEqual(notes.map((note) => note.text), ['А\nБ']); // it was told one, whatever it saw
