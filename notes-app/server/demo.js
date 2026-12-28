@@ -18,6 +18,8 @@ const NOTES = [
   ['blank', 'Мысль на потом\nПочему осенью небо кажется выше?'],
 ];
 
+export const isSample = (page) => NOTES.some(([, typed]) => typed === page.typed);
+
 export async function fill(library) {
   if (library.snapshot().pages.length) return;
   for (const [paper, typed] of NOTES) await library.addPage({ from: 'sheet', paper, typed });

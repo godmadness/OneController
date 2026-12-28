@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const HOME = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(HOME, 'page-built');
 
-const ABOUT = `Prototype of a handwriting notes app for iPad and Apple Pencil, in Russian. It opens on an empty sheet; a finished page becomes a white dot on a dark grey graph of linked notes grouped by topic, much like Obsidian, and a chat-like field answers questions with links to the pages. Claude reads the handwriting and answers if the viewer allows it. Sample school notes are included, notes are kept in the browser.`;
+const ABOUT = `Prototype of a handwriting notes app for iPad and Apple Pencil, in Russian. It opens on an empty sheet; a finished page becomes a white dot on a dark grey graph of linked notes grouped by topic, much like Obsidian, and a chat-like field answers questions with links to the pages. Claude reads the handwriting and answers if the viewer allows it. Sample school notes are included. Notes are kept in the browser and in the page's private storage, so a page thrown in from the phone shows up on the iPad.`;
 
 await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT);
@@ -21,6 +21,7 @@ const copies = {
   'server/ai/stub.js': 'server/ai/stub.js',
   'page/here.js': 'here.js',
   'page/box.js': 'box.js',
+  'page/cloud.js': 'cloud.js',
   'page/closer.js': 'closer.js',
   'page/sample.js': 'sample.js',
 };

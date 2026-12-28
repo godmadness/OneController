@@ -1,9 +1,10 @@
 // The notebook as a single page without a server, for trying it out: `npm run page` builds it.
-// The server's own code runs inside the page, and the notes stay in this browser.
-// Loaded before the app, which talks to /api as usual.
+// The server's own code runs inside the page. The notes are kept in this browser and, on claude.ai,
+// also in the page's private storage. Loaded before the app, which talks to /api as usual.
 
 import { Box, MemoryBox } from './box.js';
-import { h } from './js/dom.js';
+import { Cloud, newBook, reachStorage } from './cloud.js';
+import { h, toast } from './js/dom.js';
 import SampleClient from './sample.js';
 import { createClaude } from './server/ai/claude.js';
 import { createStub } from './server/ai/stub.js';
@@ -32,19 +33,33 @@ for (const name of ['localStorage', 'sessionStorage']) {
 }
 
 class PageStore {
+  #data;
+  book; // what is known about the copy in the cloud
+  cloud = Promise.resolve(null);
+
   constructor(box) {
     this.box = box;
   }
 
   async load() {
-    const data = (await this.box.get('notes.json')) ?? null;
-    // The first version of this page had only the stub. Handwriting gets a proper look, typed notes are fine.
-    for (const page of data?.pages ?? []) if (page.reader === 'stub' && page.kind === 'text') page.reader = 'page';
+    const { copy, ...data } = (await this.box.get('notes.json')) ?? {};
+    if (!data.pages) return null;
+    // The stub sorts typed notes well enough. Handwriting that only it has seen gets a proper look.
+    for (const page of data.pages) if (page.reader === 'stub' && page.kind === 'text') page.reader = 'page';
+    this.#data = data;
+    this.book = copy ?? newBook(data);
+    if (!copy) await this.keep();
     return data;
   }
 
   async save(data) {
-    if (!steppedAside) await this.box.put('notes.json', data);
+    this.#data = data;
+    await this.keep();
+    this.cloud.then((cloud) => cloud?.level()); // nobody waits for the copy: it may take a minute to be there at all
+  }
+
+  async keep() {
+    if (!steppedAside) await this.box.put('notes.json', { ...this.#data, copy: this.book });
   }
 
   /** The name is new every time, so an original can't take the place of another one. */
@@ -60,30 +75,75 @@ class PageStore {
     return { file, type };
   }
 
-  open({ file }) {
-    return this.box.get(file);
+  async open({ file, type }) {
+    const kept = await this.box.get(file);
+    if (kept) return kept;
+    // The page came from another device. Typed text is in the page itself, pictures come from the copy.
+    const typed = this.#data.pages.find((page) => page.kind === 'text' && page.original.file === file)?.typed;
+    if (typed) return { type, bytes: new TextEncoder().encode(typed) };
+    const picture = await (await this.cloud)?.open({ file, type });
+    if (!picture) throw new Error(`${file} is not in this browser`);
+    await this.box.add(file, picture);
+    return picture;
   }
 }
 
 /** The notebook of this browser. If it can't be read now, it is left alone and a new one lives in memory. */
 async function openNotebook(reader) {
+  const open = async (box) => {
+    const store = new PageStore(box);
+    if (!(await store.load())) {
+      const samples = await Library.open({ store, reader: createStub() });
+      await fill(samples);
+      await samples.idle();
+    }
+    return { store, library: await Library.open({ store, reader }) };
+  };
   try {
-    return await Library.open({ store: new PageStore(new Box(storageChanged)), reader });
+    return await open(new Box(storageChanged));
   } catch (error) {
-    warn(`Safari не открыл сохранённые записи (${error.name}). Обнови страницу: новые пока живут, только пока она открыта.`);
-    return Library.open({ store: new PageStore(new MemoryBox()), reader });
+    trouble.browser = `Safari не открыл сохранённые записи (${error.name}). Обнови страницу: новые пока живут, только пока она открыта.`;
+    warn();
+    return open(new MemoryBox());
   }
 }
 
+/** Keeps a copy on claude.ai, where the view allows it, and brings in what is only there. */
+async function keepCopy({ store, library }) {
+  try {
+    const storage = await reachStorage();
+    if (storage) return (cloud = new Cloud(storage, { library, store, tell: copyChanged }));
+    if (window.claude) toast('Копии на claude.ai нет: записи живут только в этом браузере.');
+  } catch (error) {
+    copyChanged({ level: false, problem: error }); // the notebook goes on without a copy
+  }
+  return null;
+}
+
+// ——— What stands between the notes and a safe place. One of the two is enough: this browser or the copy ———
+
+const trouble = { browser: null, copy: null };
+let copied = false;
+
 function storageChanged(error) {
-  if (!error) return warn(null);
-  if (error.name === 'QuotaExceededError') return warn('В Safari кончилось место. Новые записи живут, пока страница открыта.');
-  warn(`Safari пока не даёт сохранить (${error.name}). Не закрывай страницу, я пробую ещё.`);
+  if (!error) trouble.browser = null;
+  else if (error.name === 'QuotaExceededError') trouble.browser = 'В Safari кончилось место. Новые записи живут, пока страница открыта.';
+  else trouble.browser = `Safari пока не даёт сохранить (${error.name}). Не закрывай страницу, я пробую ещё.`;
+  warn();
+}
+
+function copyChanged({ level, problem }) {
+  copied = level;
+  trouble.copy = problem && `Копия на claude.ai отстаёт (${problem.code ?? problem.message}): новое пока только в этом браузере.`;
+  warn();
 }
 
 /** Unlike a toast it stays until the trouble is over. */
-function warn(text) {
-  document.querySelector('.toast.warning')?.remove();
+function warn() {
+  const text = copied ? null : (trouble.browser ?? trouble.copy);
+  const shown = document.querySelector('.toast.warning');
+  if (text === (shown?.textContent ?? null)) return;
+  shown?.remove();
   if (!text) return;
   console.warn(text);
   document.querySelector('#toasts').append(h('div', { class: 'toast warning' }, text));
@@ -94,6 +154,7 @@ function warn(text) {
 const COVER = `display: grid; place-content: center; justify-items: center; gap: 20px; box-sizing: border-box;
   width: 100%; height: 100%; max-width: none; max-height: none; border: 0; color: var(--ink); background: var(--desk)`;
 let steppedAside = false;
+let cloud = null;
 
 function takeNotebook() {
   return new Promise((ready) => {
@@ -106,6 +167,7 @@ function takeNotebook() {
 
 function stepAside() {
   steppedAside = true;
+  cloud?.stop();
   const back = h('button', { class: 'primary', onclick: () => location.reload() }, 'Продолжить здесь');
   const cover = h('dialog', { style: COVER }, h('p', {}, 'Тетрадь открыта в другом окне.'), back);
   cover.addEventListener('cancel', (event) => event.preventDefault());
@@ -141,10 +203,7 @@ function chooseReader() {
   };
   return {
     name: 'page-look',
-    samples: false, // while the sample notes come in, the stub sorts them without asking anyone
-    read(page) {
-      return this.samples ? stub.read(page) : either((claude) => claude.read(page), () => readWithoutClaude(page));
-    },
+    read: (page) => either((claude) => claude.read(page), () => readWithoutClaude(page)),
     ask: (question) => either((claude) => claude.ask(question), () => stub.ask(question)),
   };
 }
@@ -153,24 +212,22 @@ function chooseReader() {
 
 async function start() {
   await takeNotebook();
-  const reader = chooseReader();
-  const library = await openNotebook(reader);
-  if (!library.snapshot().pages.length) {
-    reader.samples = true;
-    await fill(library);
-    await library.idle();
-    reader.samples = false;
-  }
+  const { store, library } = await openNotebook(chooseReader());
+  store.cloud = keepCopy({ store, library });
   const handle = createApp({ library, stumble: ({ name, message }) => `Внутри страницы сбой: ${name}, ${message}.` });
 
-  const answer = (address, { method = 'GET', headers, body } = {}) =>
-    handle({
+  const answer = async (address, { method = 'GET', headers, body } = {}) => {
+    const response = await handle({
       method,
       url: new URL(address, HERE).href,
       headers: new Headers(headers),
       json: async () => JSON.parse(body),
       formData: async () => body,
     });
+    // A phone is put away as soon as it says that the page is there, so it says so when the page has left it.
+    if (body instanceof FormData && body.get('from') === 'phone') await cloud?.settled();
+    return response;
+  };
   const isOurs = (address) => typeof address === 'string' && address.startsWith('/api/');
 
   const fetchOutside = window.fetch.bind(window);

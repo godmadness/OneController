@@ -30,13 +30,7 @@ export class Library {
     library.#now = now;
     library.#data = (await store.load()) ?? { next: 1, pages: [], notes: [], topics: [], examples: [] };
 
-    for (const page of library.#data.pages) {
-      // Every start gives another chance to pages that were not read. What the stub sorted, and pictures
-      // that another reader has seen, are read again too. If that fails, the old reading simply stays.
-      const outgrown = reader.name !== 'stub' && page.reader !== reader.name && (page.reader === 'stub' || page.kind !== 'text');
-      if (page.state === 'done' && outgrown) library.#secondLook.add(page);
-      if (page.state !== 'done' || outgrown) library.#enqueue(page);
-    }
+    for (const page of library.#data.pages) library.#revisit(page);
     return library;
   }
 
@@ -171,6 +165,44 @@ export class Library {
     await this.#changed();
   }
 
+  // ——— The same notebook on another device ———
+
+  /** Every page with all that belongs to it. Topics go by name, because each device numbers its own. */
+  leaves() {
+    const { pages, topics, examples } = this.#data;
+    return pages.map((page) => {
+      const notes = this.#notesOf(page).map((note) => {
+        const topic = topics.find(({ id }) => id === note.topic);
+        return { ...note, topic: topic ? { name: topic.name, colour: topic.colour } : null };
+      });
+      return { page, notes, examples: examples.filter((example) => notes.some(({ id }) => id === example.note)) };
+    });
+  }
+
+  /**
+   * Pages as another device left them. Each takes the place of the one with its id here. With `revisit` they get
+   * the chance that `open` gives. Only at the start: two devices that kept doing it would answer each other for ever.
+   */
+  async take(leaves, { revisit = false } = {}) {
+    for (const { page, notes, examples } of leaves) {
+      let here = this.#data.pages.find(({ id }) => id === page.id);
+      if (!here) this.#data.pages.push((here = {}));
+      this.#queue = this.#queue.filter((waiting) => waiting !== here); // the other device has it in hand
+      for (const name of Object.keys(here)) delete here[name];
+      Object.assign(here, page);
+
+      const old = this.#notesOf(page);
+      this.#removeNotes(old.filter(({ id }) => !notes.some((note) => note.id === id)), notes[0].id);
+      this.#data.notes = this.#data.notes.filter((note) => note.page !== page.id);
+      for (const note of notes) this.#data.notes.push({ ...note, topic: note.topic && this.#topicFor(note.topic.name, note.topic.colour).id });
+      const about = new Set([...old, ...notes].map(({ id }) => id));
+      this.#data.examples = [...this.#data.examples.filter((example) => !about.has(example.note)), ...examples];
+      if (revisit && here.state !== 'waiting') this.#revisit(here);
+    }
+    for (const list of [this.#data.pages, this.#data.examples]) list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    await this.#changed();
+  }
+
   // ——— Questions ———
 
   async ask(question) {
@@ -190,6 +222,17 @@ export class Library {
   }
 
   // ——— Reading pages, one at a time ———
+
+  /**
+   * Every start gives another chance to pages that were not read. What the stub sorted, and pictures
+   * that another reader has seen, are read again too. If that fails, the old reading simply stays.
+   */
+  #revisit(page) {
+    const { name } = this.#reader;
+    const outgrown = name !== 'stub' && page.reader !== name && (page.reader === 'stub' || page.kind !== 'text');
+    if (page.state === 'done' && outgrown) this.#secondLook.add(page);
+    if (page.state !== 'done' || outgrown) this.#enqueue(page);
+  }
 
   #enqueue(page) {
     page.state = 'waiting';
@@ -304,13 +347,14 @@ export class Library {
     this.#data.examples.push({ kind, note: note.id, at: this.#now().toISOString(), text: note.text.slice(0, 400), ...lesson });
   }
 
-  #topicFor(name) {
+  #topicFor(name, wish) {
     const { topics } = this.#data;
     const found = topics.find((topic) => plain(topic.name) === plain(name));
     if (found) return found;
     const taken = new Set(this.#livingTopics().map((topic) => topic.colour));
     const free = Array.from({ length: COLOURS }, (_, i) => i).find((colour) => !taken.has(colour));
-    const topic = { id: `t${this.#data.next++}`, name: name[0].toUpperCase() + name.slice(1), colour: free ?? COLOURS };
+    const colour = wish === undefined || taken.has(wish) ? (free ?? COLOURS) : wish;
+    const topic = { id: `t${this.#data.next++}`, name: name[0].toUpperCase() + name.slice(1), colour };
     topics.push(topic);
     return topic;
   }

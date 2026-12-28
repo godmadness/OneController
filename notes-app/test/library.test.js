@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, afterEach, describe, test } from 'node:test';
@@ -321,5 +321,72 @@ describe('questions to the stub', () => {
     const answer = await library.ask('рецепт пиццы');
     assert.deepEqual(answer.sources, []);
     assert.match(answer.parts[0].text, /не нашлось/);
+  });
+});
+
+describe('one notebook on two devices', () => {
+  const travel = (value) => JSON.parse(JSON.stringify(value)); // the way it goes through a storage
+  let other;
+  let elsewhere;
+  beforeEach(async () => {
+    other = await mkdtemp(path.join(tmpdir(), 'notes-'));
+    const far = { next: 1000, pages: [], notes: [], topics: [], examples: [] }; // no id is given twice
+    await writeFile(path.join(other, 'notes.json'), JSON.stringify(far));
+    elsewhere = await Library.open({ store: new FileStore(other), reader: createStub() });
+  });
+  afterEach(() => rm(other, { recursive: true, force: true }));
+
+  test('a page arrives with its notes, topics and corrections', async () => {
+    const library = await open();
+    await typed(library, NEWTON);
+    const [divided] = await typed(library, TWO_TOPICS);
+    await library.label(divided.id, { title: 'Касательная', topic: 'Анализ' });
+
+    await typed(elsewhere, 'ДНК\nГен это участок с рецептом белка в клетке.');
+    const [, leaf] = travel(library.leaves());
+    await elsewhere.take([leaf]);
+
+    const arrived = notesOf(elsewhere, divided.page);
+    assert.deepEqual(arrived.map(({ topic }) => topic), ['Анализ', 'История']);
+    assert.deepEqual([arrived[0].title, elsewhere.snapshot().learned], ['Касательная', 1]);
+    assert.equal(elsewhere.snapshot().topics.find(({ name }) => name === 'Анализ').colour, leaf.notes[0].topic.colour);
+    assert.deepEqual(travel(elsewhere.leaves()).find(({ page }) => page.id === divided.page), leaf); // nothing was lost on the way
+  });
+
+  test('a page that was joined elsewhere loses its second note here, and links follow', async () => {
+    const library = await open();
+    const [first, second] = await typed(library, TWO_TOPICS);
+    await elsewhere.take(travel(library.leaves()));
+    const [third] = await typed(elsewhere, 'Наполеон и Ватерлоо\nИмперия, битва, король и договор.');
+    assert.deepEqual(third.links, [second.id]);
+    await library.join(first.page, first.id);
+    await elsewhere.take(travel(library.leaves()));
+    assert.deepEqual(notesOf(elsewhere, first.page).map(({ id, sure }) => [id, sure]), [[first.id, true]]);
+    assert.deepEqual(notesOf(elsewhere, third.page)[0].links, [first.id]);
+  });
+
+  test('a page that is being read elsewhere waits, and is read here only when asked', async () => {
+    const library = await open();
+    await typed(library, NEWTON);
+    const leaves = travel(library.leaves());
+    leaves[0].page.state = 'waiting';
+    await elsewhere.take(leaves, { revisit: true });
+    await elsewhere.idle();
+    assert.equal(elsewhere.snapshot().pages[0].state, 'waiting');
+    await elsewhere.retry(leaves[0].page.id);
+    await elsewhere.idle();
+    assert.equal(elsewhere.snapshot().pages[0].state, 'done');
+  });
+
+  test('a page that failed elsewhere gets another chance only at the start', async () => {
+    const library = await open();
+    await typed(library, NEWTON);
+    const leaves = travel(library.leaves());
+    Object.assign(leaves[0].page, { state: 'failed', problem: 'Не вышло.' });
+    await elsewhere.take(leaves);
+    assert.deepEqual([elsewhere.snapshot().pages[0].state, elsewhere.snapshot().pages[0].problem], ['failed', 'Не вышло.']);
+    await elsewhere.take(leaves, { revisit: true });
+    await elsewhere.idle();
+    assert.deepEqual([elsewhere.snapshot().pages[0].state, elsewhere.snapshot().pages[0].problem], ['done', undefined]);
   });
 });
