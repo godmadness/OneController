@@ -5,6 +5,7 @@
 const TICKS = 200;
 const NOTES = { gap: 14, length: 90, wide: 1.1 }; // px between labels, px a link may have before it pulls
 const GROUPS = { gap: 40, length: 240 };
+const CROSSING = 0.15; // how much larger a map may be if that keeps one line out of the labels
 
 /**
  * `nodes`: [{ id, topic, width, height, hub }], sizes include the label. The `hub` stands for
@@ -14,14 +15,11 @@ const GROUPS = { gap: 40, length: 240 };
  */
 export function place(nodes, links, before = new Map(), wide = 1.4) {
   const topicOf = new Map(nodes.map((node) => [node.id, node.topic]));
-  const groups = [];
-  for (const topic of new Set(topicOf.values())) {
-    groups.push(group(topic, nodes.filter((node) => node.topic === topic), links, before, groups.length));
-  }
-
+  const groups = [...new Set(topicOf.values())].map((topic) => {
+    return group(topic, nodes.filter((node) => node.topic === topic), links, before);
+  });
   const bridges = links.map((link) => link.map((id) => topicOf.get(id))).filter(([a, b]) => a !== b);
-  if (before.size) settle(groups, bridges, { ...GROUPS, wide, heat: 0.4 });
-  else arrange(groups, bridges, { ...GROUPS, wide });
+  arrange(groups, bridges, { ...GROUPS, wide });
 
   const placed = new Map();
   for (const { x, y, topic, spots } of groups) {
@@ -30,18 +28,15 @@ export function place(nodes, links, before = new Map(), wide = 1.4) {
   return placed;
 }
 
-function group(topic, nodes, links, before, order) {
+/** One topic as a box of its own, with the places of its notes around the middle of that box. */
+function group(topic, nodes, links, before) {
   const members = [...nodes].sort((a, b) => Boolean(b.hub) - Boolean(a.hub)); // the hub takes the middle
   const old = members.map((node) => before.get(node.id)).map((spot) => (spot?.topic === topic ? spot : null));
   const known = old.filter(Boolean);
-  const home = known.length ? (members[0].hub && old[0]) || { x: mean(known, 'x'), y: mean(known, 'y') } : spiral(order, 230);
+  const home = (members[0].hub && old[0]) || (known.length ? { x: mean(known, 'x'), y: mean(known, 'y') } : { x: 0, y: 0 });
 
-  const spots = members.map((node, i) => ({
-    ...node,
-    ...(old[i] ? { x: old[i].x - home.x, y: old[i].y - home.y } : spiral(i, 60)),
-  }));
-  if (!known.length) arrange(spots, links, NOTES);
-  else if (known.length < members.length) settle(spots, links, { ...NOTES, heat: 0.3 });
+  const spots = members.map((node, i) => ({ ...node, was: old[i] && { x: old[i].x - home.x, y: old[i].y - home.y } }));
+  arrange(spots, links, NOTES);
 
   const box = boxOf(spots);
   const middle = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
@@ -49,36 +44,56 @@ function group(topic, nodes, links, before, order) {
     spot.x -= middle.x;
     spot.y -= middle.y;
   }
-  return {
-    id: topic,
-    topic,
-    spots,
-    width: box.right - box.left,
-    height: box.bottom - box.top,
-    x: home.x + middle.x,
-    y: home.y + middle.y,
-  };
+  const was = known.length ? { x: home.x + middle.x, y: home.y + middle.y } : null;
+  return { id: topic, topic, spots, was, width: box.right - box.left, height: box.bottom - box.top };
 }
 
-/** With nothing to keep in place, tries several starting positions and keeps the most compact result. */
+/**
+ * Gives every box a place. Boxes that have one already (`was`) stay about there. For new ones it
+ * tries several starting positions and keeps the clearest result.
+ */
 function arrange(boxes, links, options) {
+  const byId = new Map(boxes.map((box) => [box.id, box]));
+  const pairs = links.map(([a, b]) => [byId.get(a), byId.get(b)]).filter(([a, b]) => a && b);
+  const [hub, ...others] = boxes;
+  const lines = hub.hub ? [...pairs, ...others.map((box) => [hub, box])] : pairs;
+
+  const fresh = boxes.filter((box) => !box.was).length;
+  const starts = fresh ? Math.max(2, Math.min(9, Math.round(300 / boxes.length))) : 1;
+  const heat = fresh === boxes.length ? 1 : 0.35;
   const step = mean(boxes, 'width') * 0.8;
-  const starts = Math.max(2, Math.min(9, Math.round(300 / boxes.length)));
   let best = null;
   for (let turn = 0; turn < starts; turn++) {
-    boxes.forEach((box, i) => Object.assign(box, spiral(i, step, turn)));
-    settle(boxes, links, { ...options, heat: 1 });
-    const { left, right, top, bottom } = boxOf(boxes);
-    const size = Math.max((right - left) / options.wide, bottom - top);
-    if (!best || size < best.size) best = { size, spots: boxes.map(({ x, y }) => ({ x, y })) };
+    boxes.forEach((box, i) => Object.assign(box, box.was ?? spiral(i, step, turn)));
+    settle(boxes, pairs, { ...options, heat });
+    const cost = costOf(boxes, lines, options.wide);
+    if (!best || cost < best.cost) best = { cost, spots: boxes.map(({ x, y }) => ({ x, y })) };
   }
   boxes.forEach((box, i) => Object.assign(box, best.spots[i]));
 }
 
-/** Pulls boxes towards the middle and along their links, and keeps them from overlapping. */
-function settle(boxes, links, { gap, length, wide, heat }) {
-  const byId = new Map(boxes.map((box) => [box.id, box]));
-  const pairs = links.map(([a, b]) => [byId.get(a), byId.get(b)]).filter(([a, b]) => a && b);
+/** Small is good, lines running through labels are bad, and so is moving what was already in place. */
+function costOf(boxes, lines, wide) {
+  const { left, right, top, bottom } = boxOf(boxes);
+  const size = Math.max((right - left) / wide, bottom - top);
+  const crossings = lines.reduce((sum, [a, b]) => sum + boxes.filter((box) => box !== a && box !== b && runsThrough(a, b, box)).length, 0);
+  const moved = boxes.reduce((sum, box) => sum + (box.was ? Math.hypot(box.x - box.was.x, box.y - box.was.y) : 0), 0);
+  return size * (1 + CROSSING * crossings) + moved / boxes.length;
+}
+
+/** Whether the line from a to b passes through the box. */
+function runsThrough(a, b, box) {
+  let [from, to] = [0, 1];
+  for (const [axis, half] of [['x', box.width / 2], ['y', box.height / 2]]) {
+    const along = b[axis] - a[axis] || 1e-9;
+    const [near, far] = [(box[axis] - half - a[axis]) / along, (box[axis] + half - a[axis]) / along].sort((p, q) => p - q);
+    [from, to] = [Math.max(from, near), Math.min(to, far)];
+  }
+  return from < to;
+}
+
+/** Pulls boxes towards the middle and along the lines between `pairs`, and keeps them from overlapping. */
+function settle(boxes, pairs, { gap, length, wide, heat }) {
   for (let tick = 0; tick < TICKS; tick++) {
     const warm = heat * (1 - tick / TICKS);
     for (const [a, b] of pairs) {

@@ -24,7 +24,7 @@ export class Graph {
   #whole = h('button', { class: 'tool whole-map', 'aria-label': 'Вся карта', onclick: () => this.#showAll() }, icon('whole'));
   #empty = h('p', { class: 'empty' }, 'Пока пусто. ', h('a', { href: '#/' }, 'Напиши первый лист'));
 
-  #spots = new Map(readSpots()); // id → { x, y, topic }, on the map's own plane
+  #spots = new Map(readSpots()); // id → { x, y, topic, width, height }, on the map's own plane
   #shown = new Map(); // the same, as drawn right now: moves towards #spots
   #items = new Map(); // id → a node from #nodes() with its element
   #links = []; // [{ element, ends: [id, id] }]
@@ -48,11 +48,15 @@ export class Graph {
 
     const links = similar();
     const nodes = this.#nodes(links);
-    const settled = nodes.every((node) => this.#spots.get(node.id)?.topic === node.topic);
-    if (settled) {
+    const inPlace = ({ id, topic, width, height }) => {
+      const spot = this.#spots.get(id);
+      return spot?.topic === topic && spot.width >= width && spot.height >= height; // a longer title needs more room
+    };
+    if (nodes.every(inPlace)) {
       for (const id of this.#spots.keys()) if (!nodes.some((node) => node.id === id)) this.#spots.delete(id);
     } else {
       this.#spots = place(nodes, links, this.#spots, this.#root.clientWidth / this.#root.clientHeight);
+      for (const { id, width, height } of nodes) Object.assign(this.#spots.get(id), { width, height });
       localStorage.map = JSON.stringify([...this.#spots]);
     }
     this.#turnLabels(nodes);

@@ -93,10 +93,12 @@ describe('without a key', () => {
   });
 
   test('does not take posts from other websites', async () => {
-    const from = (origin) => post(`${app.url}/api/ask`, '{"question":"x"}', { origin }).then((response) => response.status);
+    const from = (origin, more) => post(`${app.url}/api/ask`, '{"question":"x"}', { origin, ...more }).then((response) => response.status);
     assert.equal(await from('https://example.com'), 403);
     assert.equal(await from('null'), 403);
     assert.equal(await from(app.url), 200);
+    assert.equal(await from('https://notes.example', { 'sec-fetch-site': 'same-origin' }), 200); // behind a proxy with https
+    assert.equal(await from(app.url, { 'sec-fetch-site': 'cross-site' }), 403);
   });
 
   test('serves the public folder and nothing beside it', async () => {

@@ -95,6 +95,8 @@ async function picture(opening) {
 
 /** Keeps other websites open in the same browser from posting here. */
 function sameSite(request, url) {
+  const site = request.headers.get('sec-fetch-site'); // over https browsers say it themselves, also behind a proxy
+  if (site) return site === 'same-origin';
   const origin = request.headers.get('origin');
   if (!origin) return true;
   return URL.canParse(origin) && new URL(origin).host === (request.headers.get('host') ?? url.host);
