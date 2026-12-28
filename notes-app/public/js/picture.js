@@ -1,6 +1,6 @@
 // Turns the sheet into pictures: the original, and a copy the model can read well.
 
-import { INK } from './ink.js';
+import { BLACK, INK } from './ink.js';
 import { drawPaper } from './paper.js';
 
 const LARGEST = 16e6; // pixels; Safari on iPad gives up on bigger canvases
@@ -16,7 +16,7 @@ export function scaleForModel(width, height, most = 2) {
   return Math.min(most, LONG_EDGE / Math.max(width, height), byArea);
 }
 
-/** `area` is in page units. Without `forModel` the picture has the paper behind it. */
+/** `area` is in page units. The picture looks like the sheet, or is black on white `forModel`. */
 export function picture({ page, ink, text, area, paper, forModel }) {
   const width = area.right - area.left;
   const height = area.bottom - area.top;
@@ -33,8 +33,9 @@ export function picture({ page, ink, text, area, paper, forModel }) {
   } else {
     drawPaper(context, paper, page.width, area.bottom);
   }
-  if (text) drawText(context, text);
-  ink.paintOn(context);
+  const colour = forModel ? BLACK : INK;
+  if (text) drawText(context, text, colour);
+  ink.paintOn(context, colour);
   return toBlob(canvas, 'image/png');
 }
 
@@ -61,10 +62,10 @@ export function toBlob(canvas, type, quality) {
 }
 
 /** Draws typed text line by line, broken exactly where the browser broke it. */
-function drawText(context, element) {
+function drawText(context, element, colour) {
   const style = getComputedStyle(element);
   context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  context.fillStyle = INK;
+  context.fillStyle = colour;
   context.textBaseline = 'alphabetic';
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = context.measureText('Щg');
   const padding = parseFloat(style.paddingTop);

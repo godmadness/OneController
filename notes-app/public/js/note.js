@@ -4,30 +4,33 @@ import { fill, h, icon, toast } from './dom.js';
 import { labelForm } from './label.js';
 import { paperCss, PAPERS } from './paper.js';
 import { retryButton } from './review.js';
-import { change, library, noteById, pageOf, titleOf, topicOf } from './server.js';
+import { change, library, noteById, pageOf, refresh, titleOf, topicOf } from './server.js';
 
 const FROM = { ink: 'с листа', text: 'с клавиатуры', photo: 'фото с телефона' };
 
 export class NoteView {
+  #root;
   #original = h('div', { class: 'original' });
   #about = h('aside', { class: 'about' });
+  #parts = new Map(); // of the panel: name → { element, shows }
   #id = null;
   #page = null; // id of the page on show
-  #state = ''; // what the panel was drawn from
 
   /** `back()` returns to where the note was opened from. */
   constructor(root, { back }) {
+    this.#root = root;
     root.append(h('button', { class: 'back', onclick: back }, icon('back'), 'Назад'), this.#original, this.#about);
   }
 
-  show(id) {
+  async show(id) {
     this.#id = id;
-    this.#state = '';
+    this.#about.scrollTop = 0;
+    if (!noteById(id)) await refresh(); // it may be newer than the copy we have
     this.update();
   }
 
   update() {
-    if (!this.#id || !library.version) return;
+    if (this.#root.hidden || !library.version) return;
     const note = noteById(this.#id);
     if (!note) {
       const heir = library.notes.find((other) => other.page === this.#page);
@@ -35,20 +38,8 @@ export class NoteView {
       return;
     }
     const page = pageOf(note);
-    const others = library.notes.filter((other) => other.id !== note.id);
-    const about = {
-      note,
-      page,
-      topic: topicOf(note),
-      siblings: others.filter((other) => other.page === page.id),
-      // Links go one way in the data. On the screen they count both ways.
-      similar: others.filter((other) => other.page !== page.id && (note.links.includes(other.id) || other.links.includes(note.id))),
-    };
-    const state = JSON.stringify(about);
-    if (state === this.#state) return;
-    this.#state = state;
     this.#showOriginal(page);
-    this.#showAbout(about);
+    this.#showAbout(note, page);
   }
 
   async #showOriginal(page) {
@@ -70,23 +61,47 @@ export class NoteView {
     sheet.append(h('div', { class: 'typed' }, response?.ok ? await response.text() : 'Не вышло открыть оригинал.'));
   }
 
-  #showAbout({ note, page, topic, siblings, similar }) {
-    const at = new Date(page.at).toLocaleString('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  #showAbout(note, page) {
+    const topic = topicOf(note);
     const waiting = page.state === 'waiting';
-    const listOf = (name, notes) => notes.length > 0 && h('section', {}, h('h2', {}, name), notes.map(noteLink));
-    fill(
-      this.#about,
-      h('h1', {}, titleOf(note)),
-      h('p', { class: 'meta' }, topic && topicTag(topic), h('span', {}, `${at}, ${FROM[page.kind]}`)),
+    const others = library.notes.filter((other) => other.id !== note.id);
+    const siblings = others.filter((other) => other.page === page.id);
+    // Links go one way in the data. On the screen they count both ways.
+    const similar = others.filter((other) => other.page !== page.id && (note.links.includes(other.id) || other.links.includes(note.id)));
+
+    this.#part('label', [note.id, titleOf(note), topic], () => {
+      const at = new Date(page.at).toLocaleString('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+      return [
+        h('h1', {}, titleOf(note)),
+        h('p', { class: 'meta' }, topic && topicTag(topic), h('span', {}, `${at}, ${FROM[page.kind]}`)),
+      ];
+    });
+    this.#part('sorting', [note.id, note.title, note.topic, note.sure, note.doubt, page.state, page.problem], () =>
       waiting ? h('p', { class: 'hint' }, 'Лист сохранён, сейчас его читает ИИ.') : this.#sorting(note, page),
-      note.text &&
-        page.kind !== 'text' &&
-        h('section', {}, h('h2', {}, 'Что прочитал ИИ'), h('p', { class: 'reading' }, note.text)),
-      listOf('На этом же листе', siblings),
-      listOf('Похожие', similar),
-      !waiting && this.#division(note, page, siblings),
     );
-    this.#about.scrollTop = 0;
+    this.#part('rest', [note, waiting, siblings, similar, library.topics], () => {
+      const listOf = (name, notes) => notes.length > 0 && h('section', {}, h('h2', {}, name), notes.map(noteLink));
+      const reading = page.kind !== 'text' && note.text;
+      return [
+        reading && h('section', {}, h('h2', {}, 'Что прочитал ИИ'), h('p', { class: 'reading' }, reading)),
+        listOf('На этом же листе', siblings),
+        listOf('Похожие', similar),
+        !waiting && this.#division(note, page, siblings),
+      ];
+    });
+  }
+
+  /** Redraws a part of the panel only when what it shows has changed: the person may be typing in another part. */
+  #part(name, facts, build) {
+    const shows = JSON.stringify(facts);
+    if (!this.#parts.has(name)) {
+      this.#parts.set(name, { element: h('div', { class: 'part' }) });
+      this.#about.append(this.#parts.get(name).element);
+    }
+    const part = this.#parts.get(name);
+    if (part.shows === shows) return;
+    part.shows = shows;
+    fill(part.element, build());
   }
 
   /** Unsure notes come with the form open. The rest can be corrected too. */
@@ -94,9 +109,12 @@ export class NoteView {
     if (!note.sure) {
       return [h('p', { class: 'doubt' }, page.problem ?? note.doubt), page.problem && retryButton(page.id), labelForm(note.id)];
     }
-    const open = () => fix.replaceWith(labelForm(note.id));
-    const fix = h('button', { class: 'quiet-button', onclick: open }, 'Исправить заголовок или тему');
-    return [fix];
+    const fix = h('button', { class: 'quiet-button' }, 'Исправить заголовок или тему');
+    fix.onclick = () => {
+      const form = labelForm(note.id, { saved: () => form.replaceWith(fix) });
+      fix.replaceWith(form);
+    };
+    return fix;
   }
 
   #division(note, page, siblings) {

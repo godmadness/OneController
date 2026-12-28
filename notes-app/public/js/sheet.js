@@ -52,7 +52,7 @@ export class Sheet {
       desk.addEventListener(event, (e) => this.#field || e.preventDefault());
     }
 
-    for (const paper of Object.keys(PAPERS)) tools[paper].onclick = () => this.#setPaper(paper);
+    tools.paper.onclick = () => this.#nextPaper();
     tools.type.onclick = () => (this.#field ? this.#stopTyping() : this.#startTyping());
     tools.eraser.onclick = () => this.#setTool(this.#tool === 'eraser' ? 'pen' : 'eraser');
     tools.undo.onclick = () => this.#undo();
@@ -264,9 +264,16 @@ export class Sheet {
 
   // ——— Bar ———
 
+  #nextPaper() {
+    const papers = Object.keys(PAPERS);
+    this.#setPaper(papers[(papers.indexOf(this.#ruling) + 1) % papers.length]);
+  }
+
   #setPaper(paper) {
     this.#ruling = paper;
     localStorage.paper = paper;
+    this.#tools.paper.querySelector('use').setAttribute('href', `#i-${paper}`);
+    this.#tools.paper.setAttribute('aria-label', `Фон: ${PAPERS[paper].name}`);
     this.#paper.style.background = paperCss(paper);
     this.#paper.dataset.paper = paper;
     this.#paper.style.setProperty('--step', `${PAPERS[paper].step}px`);
@@ -276,14 +283,14 @@ export class Sheet {
 
   #refreshTools() {
     const { up, down, undo, eraser, type, done } = this.#tools;
-    for (const paper of Object.keys(PAPERS)) this.#tools[paper].setAttribute('aria-pressed', paper === this.#ruling);
+    const untouched = this.isBlank && !this.#ink.canUndo && this.#tool === 'pen';
+    for (const tool of [undo, eraser, up, down]) tool.hidden = untouched;
     type.setAttribute('aria-pressed', Boolean(this.#field));
     eraser.setAttribute('aria-pressed', this.#tool === 'eraser');
     eraser.disabled = this.#ink.isEmpty && this.#tool !== 'eraser';
     undo.disabled = !this.#ink.canUndo;
     up.disabled = this.#scroller.scrollTop < 1;
-    down.disabled = false;
-    done.disabled = this.#saving;
+    done.disabled = this.#saving || this.isBlank;
     done.textContent = this.#saving ? 'Сохраняю…' : 'Готово';
     this.#desk.classList.toggle('erasing', this.#tool === 'eraser');
     this.#root.classList.toggle('used', !this.isBlank || Boolean(this.#field));
@@ -294,7 +301,7 @@ export class Sheet {
   async #done() {
     if (this.#saving) return;
     if (this.#field) this.#stopTyping();
-    if (this.isBlank) return toast('Лист пока пустой.');
+    if (this.isBlank) return;
 
     this.#saving = true;
     this.#desk.inert = true;

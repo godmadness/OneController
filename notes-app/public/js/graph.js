@@ -1,59 +1,53 @@
-// The map: a dot with a title for every note, a line between similar ones, an island for every
-// topic. A tap opens the original. Positions are remembered, so the map stays familiar.
+// The map: a white dot with a title for every note, a line between similar ones. A coloured dot
+// is a topic, its notes hang on it. A tap opens the original. Positions are remembered, so the
+// map stays familiar.
 
-import { calm, fill, h } from './dom.js';
-import { outline, place } from './layout.js';
+import { calm, h, icon } from './dom.js';
+import { place } from './layout.js';
 import { isRead, library, titleOf } from './server.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const NOTE = 54; // px, dot and label together
-const DOT = -13; // the dot above the middle of the note, the label below it
-const LABEL = 17;
-const HEADING = 34;
-const LONGEST = 27; // characters in a label
-const ZOOM = { min: 0.2, max: 2.5, fit: 1.1, readable: 0.7 };
-const SMALLEST = 0.8; // of the usual size, for dots and labels when zoomed out
-const EDGE = { side: 30, top: 76, bottom: 96 }; // px for «Разобрать» and the legend
-const LOOSE = 'loose'; // the island of notes without a topic
+const DOT = 10; // px from the edge of a node to the middle of its dot
+const LABEL = 22; // px from the middle of the dot to the first line of a label below it
+const ABOVE = 13; // px from the last line of a label above the dot to its middle
+const LINE = 16; // px per line
+const LETTERS = 18; // per line, two lines at most
+const ZOOM = { min: 0.2, max: 2.5, fit: 1.4, readable: 0.8 };
+const EDGE = { side: 20, top: 52, bottom: 24 }; // px, the top one for «Разобрать»
+const LOOSE = 'loose'; // the group of notes without a topic
 
 export class Graph {
   #root;
   #svg = s('svg', { class: 'map', role: 'group', 'aria-label': 'Карта записей' });
-  #layers = Object.fromEntries(['islands', 'links', 'headings', 'notes'].map((name) => [name, s('g', { class: name })]));
-  #legend = h('div', { class: 'legend' });
-  #empty = h(
-    'p',
-    { class: 'empty' },
-    'Записей пока нет. Напиши первый ',
-    h('a', { href: '#/' }, 'лист'),
-    ', и здесь появится точка.',
-  );
+  #lines = s('g', { class: 'links' });
+  #dots = s('g');
+  #whole = h('button', { class: 'tool whole-map', 'aria-label': 'Вся карта', onclick: () => this.#showAll() }, icon('whole'));
+  #empty = h('p', { class: 'empty' }, 'Пока пусто. ', h('a', { href: '#/' }, 'Напиши первый лист'));
 
   #spots = new Map(readSpots()); // id → { x, y, topic }, on the map's own plane
   #shown = new Map(); // the same, as drawn right now: moves towards #spots
-  #items = new Map(); // id → a node from #nodes() with its element and, once drawn, where its dot and label are
+  #items = new Map(); // id → a node from #nodes() with its element
   #links = []; // [{ element, ends: [id, id] }]
-  #islands = new Map(); // topic → path
   #view = { x: 0, y: 0, zoom: 1 };
   #moved = false; // the person has moved the map, so it no longer centres itself
   #motion = 0;
 
   constructor(root) {
     this.#root = root;
-    this.#svg.append(...Object.values(this.#layers));
-    root.append(this.#svg, this.#legend, this.#empty);
+    this.#svg.append(this.#lines, this.#dots);
+    root.append(this.#svg, this.#whole, this.#empty);
     this.#listen();
-    new ResizeObserver(() => this.#resized()).observe(root);
+    new ResizeObserver(() => this.update()).observe(root);
   }
 
   /** Brings the map up to date with the notebook. */
   update() {
-    this.#empty.hidden = library.notes.length > 0;
-    this.#legend.hidden = !this.#topics().length;
+    this.#empty.hidden = !library.version || library.notes.length > 0;
     if (!this.#root.clientWidth) return; // on another screen; the next resize catches up
+    this.#light();
 
-    const nodes = this.#nodes();
     const links = similar();
+    const nodes = this.#nodes(links);
     const settled = nodes.every((node) => this.#spots.get(node.id)?.topic === node.topic);
     if (settled) {
       for (const id of this.#spots.keys()) if (!nodes.some((node) => node.id === id)) this.#spots.delete(id);
@@ -61,79 +55,85 @@ export class Graph {
       this.#spots = place(nodes, links, this.#spots, this.#root.clientWidth / this.#root.clientHeight);
       localStorage.map = JSON.stringify([...this.#spots]);
     }
+    this.#turnLabels(nodes);
     this.#sync(nodes, links);
-    this.#drawLegend();
     this.#go(this.#moved ? this.#view : this.#fitting(nodes, ZOOM.readable));
   }
 
   // ——— What is on the map ———
 
-  #topics() {
-    const count = (id) => library.notes.filter((note) => note.topic === id).length;
-    const topics = library.topics.map((topic) => ({ ...topic, count: count(topic.id) }));
-    const loose = count(null);
-    if (loose) topics.push({ id: LOOSE, name: 'Без темы', colour: 8, count: loose });
-    return topics;
+  #nodes(links) {
+    const notes = library.notes.map((note) => {
+      const count = links.filter((ends) => ends.includes(note.id)).length;
+      return node({ id: note.id, topic: note.topic ?? LOOSE, note, lines: twoLines(titleOf(note)), radius: 4.5 + Math.min(4, count) });
+    });
+    const used = new Set(library.notes.map((note) => note.topic));
+    const hubs = library.topics
+      .filter((topic) => used.has(topic.id))
+      .map(({ id, name, colour }) => node({ id: `hub-${id}`, topic: id, hub: true, colour, lines: [name], radius: 7 }));
+    return [...hubs, ...notes];
   }
 
-  #nodes() {
-    const notes = library.notes.map((note) => {
-      const title = titleOf(note);
-      const text = title.length > LONGEST ? `${title.slice(0, LONGEST - 1).trimEnd()}…` : title;
-      const colour = library.topics.find((topic) => topic.id === note.topic)?.colour ?? 8;
-      return { id: note.id, topic: note.topic ?? LOOSE, note, title, text, colour, width: textWidth(text, 15, 500) + 12, height: NOTE };
-    });
-    const headings = this.#topics().map(({ id, name, colour }) => {
-      return { id: `heading-${id}`, topic: id, heading: true, text: name, colour, width: textWidth(name, 20, 650), height: HEADING };
-    });
-    return [...notes, ...headings];
+  /** A note above its topic has the label on top of the dot, so the line to the topic doesn't cross it. */
+  #turnLabels(nodes) {
+    const hubs = new Map(nodes.filter((each) => each.hub).map((each) => [each.topic, this.#spots.get(each.id).y - each.height / 2]));
+    for (const each of nodes) {
+      const bottom = this.#spots.get(each.id).y + each.height / 2;
+      each.above = !each.hub && hubs.has(each.topic) && bottom <= hubs.get(each.topic) + DOT;
+    }
   }
 
   #sync(nodes, links) {
-    const kept = new Set(nodes.map((node) => node.id));
+    const kept = new Set(nodes.map((each) => each.id));
     for (const [id, item] of this.#items) {
       if (kept.has(id)) continue;
       item.element.remove();
       this.#items.delete(id);
       this.#shown.delete(id);
     }
-    for (const node of nodes) {
-      let element = this.#items.get(node.id)?.element;
-      if (!element) {
-        element = node.heading ? s('text', { class: 'heading' }) : noteElement(node.id);
-        this.#layers[node.heading ? 'headings' : 'notes'].append(element);
-      }
-      this.#items.set(node.id, { ...node, element });
-      if (node.heading) {
-        element.textContent = node.text;
+    for (const each of nodes) {
+      const element = this.#items.get(each.id)?.element ?? this.#newElement(each);
+      this.#items.set(each.id, { ...each, element });
+      element.querySelector('.point').setAttribute('r', each.radius);
+      element.querySelector('text').replaceChildren(
+        ...each.lines.map((line, i) => {
+          const y = each.above ? -ABOVE - (each.lines.length - 1 - i) * LINE : LABEL + i * LINE;
+          const span = s('tspan', { x: 0, y });
+          span.textContent = line;
+          return span;
+        }),
+      );
+      if (each.hub) {
+        element.style.setProperty('--topic', `var(--topic-${each.colour})`);
         continue;
       }
-      element.style.setProperty('--topic', `var(--topic-${node.colour})`);
-      element.classList.toggle('waiting', !isRead(node.note));
-      element.classList.toggle('unsure', isRead(node.note) && !node.note.sure);
-      element.setAttribute('aria-label', node.title);
-      element.querySelector('.title').textContent = node.text;
+      element.classList.toggle('waiting', !isRead(each.note));
+      element.classList.toggle('unsure', isRead(each.note) && !each.note.sure);
+      element.setAttribute('aria-label', titleOf(each.note));
     }
 
-    this.#layers.links.replaceChildren();
-    this.#links = links.map((ends) => ({ ends, element: s('line') }));
-    this.#layers.links.append(...this.#links.map((link) => link.element));
-
-    this.#layers.islands.replaceChildren();
-    this.#islands = new Map(
-      this.#topics().map(({ id, colour }) => [id, s('path', { style: `--topic: var(--topic-${colour})` })]),
-    );
-    this.#layers.islands.append(...this.#islands.values());
+    const spokes = nodes
+      .filter((each) => each.note?.topic)
+      .map(({ id, topic, note }) => {
+        const { colour } = this.#items.get(`hub-${topic}`);
+        return { ends: [`hub-${topic}`, id], class: note.sure ? 'spoke' : 'spoke guess', style: `--topic: var(--topic-${colour})` };
+      });
+    this.#links = [...spokes, ...links.map((ends) => ({ ends, class: 'similar' }))].map(({ ends, ...look }) => ({ ends, element: s('line', look) }));
+    this.#lines.replaceChildren(...this.#links.map((link) => link.element));
   }
 
-  #drawLegend() {
-    const topics = this.#topics();
-    const all = h('button', { class: 'chip', onclick: () => this.#showAll() }, 'Вся карта');
-    const chips = topics.map(({ id, name, colour, count }) => {
-      const dot = h('i', { class: 'dot', style: `--topic: var(--topic-${colour})` });
-      return h('button', { class: 'chip', onclick: () => this.#visit(id) }, dot, name, h('span', { class: 'count' }, String(count)));
-    });
-    fill(this.#legend, topics.length > 1 && all, chips);
+  #newElement({ id, hub, topic }) {
+    const element = hub
+      ? s('g', { class: 'node hub', role: 'button', tabindex: 0 })
+      : s('a', { class: 'node', href: `#/note/${id}` });
+    if (hub) {
+      element.addEventListener('click', () => this.#visit(topic));
+      element.addEventListener('keydown', (event) => event.key === 'Enter' && this.#visit(topic));
+    }
+    element.dataset.id = id;
+    element.append(s('circle', { class: 'reach', r: 22 }), s('circle', { class: 'point' }), s('text'));
+    this.#dots.append(element);
+    return element;
   }
 
   // ——— Drawing ———
@@ -141,42 +141,45 @@ export class Graph {
   #draw() {
     const { x, y, zoom } = this.#view;
     const size = sizeAt(zoom);
-    const at = (id) => {
-      const spot = this.#shown.get(id);
-      return [spot.x * zoom + x, spot.y * zoom + y];
-    };
     for (const [id, item] of this.#items) {
-      const [middle, centre] = at(id);
-      item.element.setAttribute('transform', `translate(${middle.toFixed(1)} ${centre.toFixed(1)}) scale(${size.toFixed(3)})`);
-      const box = (width, top, bottom) => [middle - (width / 2) * size, centre + top * size, middle + (width / 2) * size, centre + bottom * size];
-      item.label = item.heading ? box(item.width, -HEADING / 2, HEADING / 2) : box(item.width, 3, NOTE / 2);
-      item.dot = item.heading ? item.label : box(26, -NOTE / 2, 0);
+      const spot = this.#shown.get(id);
+      const across = spot.x * zoom + x;
+      const side = item.above ? -1 : 1; // of the dot, for the label
+      const down = spot.y * zoom + y - side * (item.height / 2 - DOT) * size; // the middle of the dot
+      item.element.setAttribute('transform', `translate(${across.toFixed(1)} ${down.toFixed(1)}) scale(${size.toFixed(3)})`);
+      item.at = [across, down];
+      item.dot = [across - 10 * size, down - 10 * size, across + 10 * size, down + 10 * size];
+      const half = (item.width / 2) * size;
+      const [near, far] = [down + side * 10 * size, down + side * (item.height - DOT) * size];
+      item.label = [across - half, Math.min(near, far), across + half, Math.max(near, far)];
     }
     for (const { element, ends } of this.#links) {
-      const [[x1, y1], [x2, y2]] = ends.map(at);
-      const lift = DOT * size;
-      for (const [name, value] of Object.entries({ x1, y1: y1 + lift, x2, y2: y2 + lift })) element.setAttribute(name, value.toFixed(1));
+      const [[x1, y1], [x2, y2]] = ends.map((id) => this.#items.get(id).at);
+      for (const [name, value] of Object.entries({ x1, y1, x2, y2 })) element.setAttribute(name, value.toFixed(1));
     }
     this.#hideCrowdedLabels();
-    for (const [topic, path] of this.#islands) {
-      const corners = [...this.#items.values()]
-        .filter((item) => item.topic === topic)
-        .flatMap((item) => (item.quiet ? [item.dot] : [item.dot, item.label]))
-        .flatMap(([left, top, right, bottom]) => [[left, top], [right, top], [right, bottom], [left, bottom]]);
-      path.setAttribute('d', `M${outline(corners).map((corner) => corner.map(Math.round).join(' ')).join('L')}Z`);
-    }
   }
 
-  /** Zoomed out, labels would run into each other. Some give way, the dots stay. */
+  /** Zoomed out, labels would run into each other. Some give way, the dots and the topics stay. */
   #hideCrowdedLabels() {
     const items = [...this.#items.values()];
     const taken = items.map((item) => ({ item, box: item.dot }));
     for (const item of items) {
-      if (item.heading) continue;
-      item.quiet = taken.some((other) => other.item !== item && overlap(item.label, other.box));
-      item.element.classList.toggle('quiet', item.quiet);
-      if (!item.quiet) taken.push({ item, box: item.label });
+      const quiet = !item.hub && taken.some((other) => other.item !== item && overlap(item.label, other.box));
+      item.element.classList.toggle('quiet', quiet);
+      if (!quiet) taken.push({ item, box: item.label });
     }
+  }
+
+  /** While a dot is under the pointer, only what it is linked to stays bright. */
+  #light(id) {
+    this.#svg.classList.toggle('lit', Boolean(id));
+    const near = new Set([id]);
+    for (const { element, ends } of this.#links) {
+      element.classList.toggle('near', ends.includes(id));
+      if (ends.includes(id)) for (const end of ends) near.add(end);
+    }
+    for (const [other, { element }] of this.#items) element.classList.toggle('near', near.has(other));
   }
 
   /** Moves the notes to their places and the view to `view`, together. */
@@ -201,6 +204,13 @@ export class Graph {
       if (t < 1) requestAnimationFrame(step);
     };
     step(begin);
+    this.#offerWhole();
+  }
+
+  /** The button is only there when some of the map is out of sight. */
+  #offerWhole() {
+    const items = [...this.#items.values()];
+    this.#whole.hidden = !items.length || !(this.#moved || this.#fitting(items, ZOOM.min).zoom < ZOOM.readable);
   }
 
   // ——— Moving around ———
@@ -225,9 +235,9 @@ export class Graph {
   }
 
   #extent(nodes, zoom) {
-    const size = sizeAt(zoom) / 2;
+    const half = sizeAt(zoom) / 2;
     const edge = (pick, axis, length, sign) => {
-      return pick(...nodes.map((node) => this.#spots.get(node.id)[axis] * zoom + sign * node[length] * size));
+      return pick(...nodes.map((each) => this.#spots.get(each.id)[axis] * zoom + sign * each[length] * half));
     };
     return {
       left: edge(Math.min, 'x', 'width', -1),
@@ -245,11 +255,6 @@ export class Graph {
   #visit(topic) {
     this.#moved = true;
     this.#go(this.#fitting([...this.#items.values()].filter((item) => item.topic === topic), ZOOM.readable));
-  }
-
-  #resized() {
-    if (!this.#root.clientWidth) return;
-    this.update();
   }
 
   #zoomAt(x, y, factor) {
@@ -270,12 +275,16 @@ export class Graph {
       frame ||= requestAnimationFrame(() => {
         frame = 0;
         this.#draw();
+        this.#offerWhole();
       });
     };
     const position = (event) => {
       const box = svg.getBoundingClientRect();
       return { x: event.clientX - box.left, y: event.clientY - box.top };
     };
+
+    svg.addEventListener('pointerover', (event) => this.#light(event.target.closest('.node')?.dataset.id));
+    svg.addEventListener('pointerleave', () => this.#light());
 
     svg.addEventListener('pointerdown', (event) => {
       if (!down.size) dragged = false;
@@ -304,7 +313,15 @@ export class Graph {
     });
     for (const type of ['pointerup', 'pointercancel']) svg.addEventListener(type, (event) => down.delete(event.pointerId));
     svg.addEventListener('pointerleave', (event) => dragged || down.delete(event.pointerId));
-    svg.addEventListener('click', (event) => dragged && event.preventDefault(), true);
+    svg.addEventListener(
+      'click',
+      (event) => {
+        if (!dragged) return;
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      true,
+    );
     svg.addEventListener('dragstart', (event) => event.preventDefault());
 
     svg.addEventListener(
@@ -324,21 +341,32 @@ export class Graph {
   }
 }
 
-function noteElement(id) {
-  const link = s('a', { class: 'note', href: `#/note/${id}` });
-  const doubt = s('text', { class: 'question', y: DOT + 4.5 });
-  doubt.textContent = '?';
-  link.append(
-    s('circle', { class: 'reach', cy: DOT, r: 24 }),
-    s('circle', { class: 'point', cy: DOT, r: 9 }),
-    doubt,
-    s('text', { class: 'title', y: LABEL }),
-  );
-  return link;
+/** Adds the size of the dot and its label together. */
+function node(each) {
+  const widest = Math.max(...each.lines.map((line) => textWidth(line, each.hub ? 600 : 400, each.hub ? 15 : 13)));
+  return { ...each, width: widest + 6, height: DOT + LABEL + (each.lines.length - 1) * LINE + 4 };
 }
 
+/** A title in two short lines, cut between words if it is longer. */
+function twoLines(title) {
+  const lines = [''];
+  const glued = title.replace(/(^|\s)(\S{1,2})\s+/g, '$1$2\u00a0'); // «в», «и», "of" go with the next word
+  for (const word of glued.split(/[^\S\u00a0]+/)) {
+    const line = lines.at(-1);
+    if (!line) lines[lines.length - 1] = word;
+    else if (line.length + word.length < LETTERS) lines[lines.length - 1] = `${line} ${word}`;
+    else if (lines.length < 2) lines.push(word);
+    else {
+      lines[1] += '…';
+      break;
+    }
+  }
+  return lines.map((line) => (line.length > LETTERS + 6 ? `${line.slice(0, LETTERS + 5)}…` : line)); // one very long word
+}
+
+/** Dots and labels shrink with the map, but stay readable. */
 function sizeAt(zoom) {
-  return Math.min(1, Math.max(SMALLEST, zoom));
+  return Math.min(1.2, Math.max(ZOOM.readable, zoom));
 }
 
 function overlap(a, b) {
@@ -362,7 +390,7 @@ function readSpots() {
 
 const ruler = document.createElement('canvas').getContext('2d');
 
-function textWidth(text, size, weight) {
+function textWidth(text, weight, size) {
   ruler.font = `${weight} ${size}px system-ui, -apple-system, sans-serif`;
   return ruler.measureText(text).width;
 }

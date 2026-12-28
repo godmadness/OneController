@@ -31,7 +31,7 @@ const review = new Review(panel);
 const ask = new Ask($('#ask'));
 const note = new NoteView($('#note'), { back: () => (opened > 1 ? history.back() : (location.hash = '#/graph')) });
 
-if (phone) $('#tab-sheet').textContent = 'Закинуть';
+if (phone) $('#tab-sheet').textContent = $('#tab-sheet').dataset.name = 'Закинуть';
 
 // ——— Which screen is open ———
 
@@ -73,6 +73,7 @@ refresh();
 function announce(pageId) {
   awaited = pageId;
   toast('Лист на графе, читаю…');
+  tellWhereItWent(); // it may have been read while it was flying away
 }
 
 function tellWhereItWent() {

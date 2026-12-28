@@ -45,7 +45,7 @@ function cardFor(note) {
   const peek =
     page.kind === 'text'
       ? h('span', { class: 'excerpt' }, note.text.slice(0, 220))
-      : h('img', { src: `/api/pages/${page.id}/reading`, alt: 'Лист', loading: 'lazy' });
+      : h('img', { src: `/api/pages/${page.id}/reading`, 'data-kind': page.kind, alt: 'Лист', loading: 'lazy' });
   return h(
     'article',
     { class: 'card' },

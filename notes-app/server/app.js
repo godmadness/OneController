@@ -34,7 +34,10 @@ export function createApp({ library, asset }) {
       return json({ error: 'Такого адреса нет.' }, 404);
     } catch (error) {
       if (error instanceof Refused) return json({ error: error.message }, error.status);
-      if (error.forPerson) return json({ error: error.forPerson }, 502);
+      if (error.forPerson) {
+        console.error(error.message);
+        return json({ error: error.forPerson }, 502);
+      }
       console.error(error);
       return json({ error: 'Сервер споткнулся. Подробности в его консоли.' }, 500);
     }

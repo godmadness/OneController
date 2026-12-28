@@ -1,13 +1,13 @@
 // The three backgrounds, as CSS for the screen and drawn for the saved picture.
 
 export const PAPERS = {
-  blank: { name: 'Чистый', step: 32 },
-  lines: { name: 'Линия', step: 40 },
-  grid: { name: 'Клетка', step: 30 },
+  blank: { name: 'чистый', step: 32 },
+  lines: { name: 'линия', step: 40 },
+  grid: { name: 'клетка', step: 30 },
 };
 
-const SHEET = '#fffffd';
-const RULE = '#c7d5e6';
+const SHEET = '#212121';
+const RULE = '#3b3b3b';
 
 export function paperCss(paper) {
   const { step } = PAPERS[paper];

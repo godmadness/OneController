@@ -30,9 +30,9 @@ export class Library {
     library.#data = (await store.load()) ?? { next: 1, pages: [], notes: [], topics: [], examples: [] };
 
     for (const page of library.#data.pages) {
-      // Pages the stub couldn't read get a second chance once there is a real reader.
+      // Every start gives another chance to pages that were not read, or only by the stub.
       const outgrown = page.reader === 'stub' && reader.name !== 'stub';
-      if (page.state === 'waiting' || outgrown) library.#enqueue(page);
+      if (page.state !== 'done' || outgrown) library.#enqueue(page);
     }
     return library;
   }

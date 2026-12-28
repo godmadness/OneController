@@ -3,7 +3,8 @@
 
 import { Trace, pathsOf } from './trace.js';
 
-export const INK = '#16213d';
+export const INK = '#f0f0f0'; // light, on the grey sheet
+export const BLACK = '#111'; // for the copy the model reads, on white
 const ERASER = 11; // radius, screen px
 
 export class Ink {
@@ -59,13 +60,13 @@ export class Ink {
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, width, height);
     this.#toPage(context);
-    this.paintOn(context, { left: -Infinity, right: Infinity, top, bottom: top + height / (density * scale) });
+    this.paintOn(context, INK, { left: -Infinity, right: Infinity, top, bottom: top + height / (density * scale) });
     if (this.#drawn) paint(context, pathsOf(this.#trace.points, 0, this.#drawn));
   }
 
   /** Draws the strokes on any canvas already set to page units. */
-  paintOn(context, within = null) {
-    setPen(context);
+  paintOn(context, colour, within = null) {
+    setPen(context, colour);
     for (const stroke of this.strokes) {
       if (within && !overlap(stroke.box, within)) continue;
       stroke.paths ??= pathsOf(stroke.points);
@@ -168,7 +169,7 @@ export class Ink {
     this.#toPage(context);
     context.beginPath();
     context.arc(x, y, radius, 0, Math.PI * 2);
-    context.fillStyle = 'rgb(22 33 61 / 12%)';
+    context.fillStyle = 'rgb(255 255 255 / 18%)';
     context.fill();
     const edge = radius + 2;
     this.#tipBox = { left: x - edge, top: y - edge, right: x + edge, bottom: y + edge };
@@ -218,8 +219,8 @@ export class Ink {
   }
 }
 
-function setPen(context) {
-  context.strokeStyle = INK;
+function setPen(context, colour = INK) {
+  context.strokeStyle = colour;
   context.lineCap = 'round';
   context.lineJoin = 'round';
 }

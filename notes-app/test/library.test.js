@@ -248,6 +248,14 @@ describe('the notebook', () => {
     assert.equal(library.snapshot().pages[0].problem, undefined);
   });
 
+  test('tries an unread page again at the next start', async () => {
+    const [note] = await drawn(await open(fakeReader([new Error('no money')])));
+    const library = await open(fakeReader([[{ text: 'ok', title: 'Прочитан', topic: 'Т' }]]));
+    await library.idle();
+    assert.equal(library.snapshot().pages[0].state, 'done');
+    assert.equal(notesOf(library, note.page)[0].title, 'Прочитан');
+  });
+
   test('gives eight topics their own colour and the rest a neutral one', async () => {
     const topics = Array.from({ length: 10 }, (_, i) => [{ text: `t${i}`, title: `t${i}`, topic: `Тема ${i}` }]);
     const library = await open(fakeReader(topics));

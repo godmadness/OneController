@@ -7,7 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Заметки">
-    <meta name="theme-color" content="#f3f5f9">
+    <meta name="theme-color" content="#212121">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="format-detection" content="telephone=no">
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/icon.png">
@@ -26,31 +27,24 @@
         <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13.5M6 13l6 6 6-6"/></symbol>
         <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol>
         <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.4-2h5.6l1.4 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.4"/></symbol>
+        <symbol id="i-whole" viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15"/></symbol>
         <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
       </defs>
     </svg>
 
     <header class="bar">
       <nav class="tabs" aria-label="Экраны">
-        <a href="#/" id="tab-sheet">Лист</a>
-        <a href="#/graph" id="tab-graph">Граф</a>
-        <a href="#/ask" id="tab-ask">Вопрос</a>
+        <a href="#/" id="tab-sheet" data-name="Лист">Лист</a>
+        <a href="#/graph" id="tab-graph" data-name="Граф">Граф</a>
+        <a href="#/ask" id="tab-ask" data-name="Вопрос">Вопрос</a>
       </nav>
       <div class="tools" id="tools">
-        <div class="group" role="group" aria-label="Фон листа">
-          <button class="tool" data-tool="blank" aria-label="Чистый лист"><svg class="icon"><use href="#i-blank"/></svg></button>
-          <button class="tool" data-tool="lines" aria-label="В линию"><svg class="icon"><use href="#i-lines"/></svg></button>
-          <button class="tool" data-tool="grid" aria-label="В клетку"><svg class="icon"><use href="#i-grid"/></svg></button>
-        </div>
-        <div class="group">
-          <button class="tool letters" data-tool="type" aria-label="Печатать с клавиатуры">Аа</button>
-          <button class="tool" data-tool="eraser" aria-label="Ластик"><svg class="icon"><use href="#i-eraser"/></svg></button>
-          <button class="tool" data-tool="undo" aria-label="Отменить штрих"><svg class="icon"><use href="#i-undo"/></svg></button>
-        </div>
-        <div class="group">
-          <button class="tool" data-tool="up" aria-label="Лист выше"><svg class="icon"><use href="#i-up"/></svg></button>
-          <button class="tool" data-tool="down" aria-label="Лист ниже"><svg class="icon"><use href="#i-down"/></svg></button>
-        </div>
+        <button class="tool" data-tool="undo" aria-label="Отменить штрих"><svg class="icon"><use href="#i-undo"/></svg></button>
+        <button class="tool" data-tool="eraser" aria-label="Ластик"><svg class="icon"><use href="#i-eraser"/></svg></button>
+        <button class="tool" data-tool="up" aria-label="Лист выше"><svg class="icon"><use href="#i-up"/></svg></button>
+        <button class="tool" data-tool="down" aria-label="Лист ниже"><svg class="icon"><use href="#i-down"/></svg></button>
+        <button class="tool" data-tool="paper" aria-label="Фон листа"><svg class="icon"><use href="#i-blank"/></svg></button>
+        <button class="tool letters" data-tool="type" aria-label="Печатать с клавиатуры">Аа</button>
       </div>
       <button class="primary" data-tool="done" id="done">Готово</button>
     </header>

@@ -42,9 +42,10 @@ server.listen(port, '0.0.0.0', () => {
   console.log('\niPad и телефон должны быть в той же сети Wi-Fi.\n');
 });
 
-/** Claude if the server has a key, otherwise the stub. The browser is only told which one it is. */
+/** Claude if the server has a key or a sign-in, otherwise the stub. The browser is only told which one it is. */
 async function chooseReader() {
-  if (!process.env.ANTHROPIC_API_KEY) return createStub();
+  const access = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_PROFILE'];
+  if (!access.some((name) => process.env[name]?.trim())) return createStub();
   const { createClaude } = await import('./ai/claude.js');
   return createClaude();
 }

@@ -1,58 +1,60 @@
 // A question to the notes. Every claim in the answer leads to the page it came from.
 
+import { composer } from './composer.js';
 import { fill, h } from './dom.js';
 import { topicTag } from './note.js';
 import { call, noteById, pageOf, titleOf, topicOf } from './server.js';
 
 export class Ask {
-  #field = h('input', {
-    class: 'field',
-    type: 'search',
-    placeholder: 'Например: что я записал про второй закон?',
-    'aria-label': 'Вопрос по записям',
-    enterkeyhint: 'search',
-    maxlength: 500,
-  });
-  #send = h('button', { class: 'primary' }, 'Спросить');
-  #answer = h('div', { class: 'answer', 'aria-live': 'polite' });
+  #root;
+  #field;
+  #answer = h('div', { class: 'answer', 'aria-live': 'polite', hidden: true });
 
   constructor(root) {
-    const form = h('form', { class: 'question', onsubmit: (event) => this.#ask(event) }, this.#field, this.#send);
-    root.append(h('div', { class: 'column' }, form, this.#answer));
+    this.#root = root;
+    const { form, field } = composer({
+      placeholder: 'Например: второй закон Ньютона',
+      label: 'Вопрос по записям',
+      action: 'Спросить',
+      send: (question) => this.#ask(question.trim()),
+    });
+    this.#field = field;
+    field.maxLength = 500;
+    root.append(h('h1', { class: 'greeting' }, 'Что найти в записях?'), this.#answer, form);
   }
 
   show() {
     if (matchMedia('(hover: hover)').matches) this.#field.focus(); // elsewhere it would call up the keyboard
   }
 
-  async #ask(event) {
-    event.preventDefault();
-    const question = this.#field.value.trim();
-    if (!question) return this.#field.focus();
+  async #ask(question) {
+    this.#field.value = '';
     this.#field.blur();
-    this.#send.disabled = true;
-    fill(this.#answer, h('p', { class: 'hint' }, 'Ищу в записях…'));
+    this.#field.placeholder = 'Ещё вопрос';
+    this.#root.classList.add('answered');
+    this.#answer.hidden = false;
+    const asked = h('p', { class: 'asked' }, question);
+    fill(this.#answer, asked, h('p', { class: 'hint' }, 'Ищу в записях…'));
     try {
-      this.#show(await call('/api/ask', { question }));
+      fill(this.#answer, asked, answerTo(await call('/api/ask', { question })));
     } catch (error) {
-      fill(this.#answer, h('p', { class: 'doubt' }, error.message));
-    } finally {
-      this.#send.disabled = false;
+      this.#field.value = question;
+      fill(this.#answer, asked, h('p', { class: 'hint' }, error.message));
     }
-  }
-
-  #show({ parts, sources }) {
-    const notes = [...new Set(sources.map((source) => source.note))].filter(noteById);
-    const mark = (id) => h('a', { class: 'mark', href: `#/note/${id}`, 'aria-label': `Источник ${notes.indexOf(id) + 1}` }, String(notes.indexOf(id) + 1));
-    fill(
-      this.#answer,
-      h('p', { class: 'text' }, parts.flatMap((part) => [part.text, ...part.notes.filter((id) => notes.includes(id)).map(mark)])),
-      ...notes.map((id, i) => sourceCard(noteById(id), i + 1, sources.filter((source) => source.note === id))),
-    );
   }
 }
 
-function sourceCard(note, number, sources) {
+function answerTo({ parts, sources }) {
+  const notes = [...new Set(sources.map((source) => source.note))].filter(noteById);
+  const number = (id) => notes.indexOf(id) + 1;
+  const mark = (id) => h('a', { class: 'mark', href: `#/note/${id}`, 'aria-label': `Источник ${number(id)}` }, String(number(id)));
+  return [
+    h('p', { class: 'text' }, parts.flatMap((part) => [part.text, ...part.notes.filter((id) => notes.includes(id)).map(mark)])),
+    ...notes.map((id) => sourceOf(noteById(id), number(id), sources.filter((source) => source.note === id))),
+  ];
+}
+
+function sourceOf(note, number, sources) {
   const page = pageOf(note);
   const topic = topicOf(note);
   const at = new Date(page.at).toLocaleDateString('ru', { day: 'numeric', month: 'long' });
@@ -68,6 +70,6 @@ function sourceCard(note, number, sources) {
       quotes.map((quote) => h('q', {}, quote)),
       h('span', { class: 'meta' }, topic && topicTag(topic), h('span', {}, at)),
     ),
-    page.kind !== 'text' && h('img', { src: `/api/pages/${page.id}/reading`, alt: '', loading: 'lazy' }),
+    page.kind !== 'text' && h('img', { src: `/api/pages/${page.id}/reading`, 'data-kind': page.kind, alt: '', loading: 'lazy' }),
   );
 }
