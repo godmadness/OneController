@@ -81,9 +81,8 @@ export class NoteView {
     );
     this.#part('rest', [note, waiting, siblings, similar, library.topics], () => {
       const listOf = (name, notes) => notes.length > 0 && h('section', {}, h('h2', {}, name), notes.map(noteLink));
-      const reading = page.kind !== 'text' && note.text;
       return [
-        reading && h('section', {}, h('h2', {}, 'Что прочитал ИИ'), h('p', { class: 'reading' }, reading)),
+        page.kind !== 'text' && !waiting && !page.problem && this.#seen(note, page),
         listOf('На этом же листе', siblings),
         listOf('Похожие', similar),
         !waiting && this.#division(note, page, siblings),
@@ -117,20 +116,42 @@ export class NoteView {
     return fix;
   }
 
-  #division(note, page, siblings) {
-    const act = (path, body) => async (event) => {
-      event.target.disabled = true;
-      try {
-        await change(`/api/pages/${page.id}/${path}`, body);
-      } catch (error) {
-        toast(error.message);
-        event.target.disabled = false;
-      }
-    };
-    return siblings.length
-      ? h('button', { class: 'quiet-button', onclick: act('join', { note: note.id }) }, 'Это одна запись, не дели')
-      : h('button', { class: 'quiet-button', onclick: act('split') }, 'Здесь две темы, раздели');
+  /** What the page tells, in the reader's words. The page itself is right beside it. */
+  #seen(note, page) {
+    const again = h('button', { class: 'quiet-button', onclick: act(page, 'retry') }, 'Посмотреть ещё раз');
+    return h('section', { class: 'seen' }, h('h2', {}, 'Что на листе'), paragraphsOf(note.text), again);
   }
+
+  #division(note, page, siblings) {
+    return siblings.length
+      ? h('button', { class: 'quiet-button', onclick: act(page, 'join', { note: note.id }) }, 'Это одна запись, не дели')
+      : h('button', { class: 'quiet-button', onclick: act(page, 'split') }, 'Здесь две темы, раздели');
+  }
+}
+
+function act(page, path, body) {
+  return async (event) => {
+    event.target.disabled = true;
+    try {
+      await change(`/api/pages/${page.id}/${path}`, body);
+    } catch (error) {
+      toast(error.message);
+      event.target.disabled = false;
+    }
+  };
+}
+
+/** Lines become paragraphs, and lines that start with a bullet become lists. */
+function paragraphsOf(text) {
+  const blocks = [];
+  for (const line of text.split('\n').filter((each) => each.trim())) {
+    if (!line.startsWith('• ')) blocks.push(h('p', {}, line));
+    else {
+      if (blocks.at(-1)?.localName !== 'ul') blocks.push(h('ul'));
+      blocks.at(-1).append(h('li', {}, line.slice(2)));
+    }
+  }
+  return blocks;
 }
 
 export function noteLink(note) {

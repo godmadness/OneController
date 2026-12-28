@@ -64,5 +64,5 @@ export function retryButton(pageId) {
       toast(error.message);
     }
   };
-  return h('button', { class: 'quiet-button', onclick: again }, 'Прочитать ещё раз');
+  return h('button', { class: 'quiet-button', onclick: again }, 'Посмотреть ещё раз');
 }

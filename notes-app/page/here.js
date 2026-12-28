@@ -38,7 +38,7 @@ class PageStore {
 
   async load() {
     const data = (await this.box.get('notes.json')) ?? null;
-    // The first version of this page had only the stub. Handwriting gets another reading, typed notes are fine.
+    // The first version of this page had only the stub. Handwriting gets a proper look, typed notes are fine.
     for (const page of data?.pages ?? []) if (page.reader === 'stub' && page.kind === 'text') page.reader = 'page';
     return data;
   }
@@ -140,7 +140,7 @@ function chooseReader() {
     throw Object.assign(new Error('no Claude'), { forPerson });
   };
   return {
-    name: 'page',
+    name: 'page-look',
     samples: false, // while the sample notes come in, the stub sorts them without asking anyone
     read(page) {
       return this.samples ? stub.read(page) : either((claude) => claude.read(page), () => readWithoutClaude(page));

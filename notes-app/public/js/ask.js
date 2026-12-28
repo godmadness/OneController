@@ -67,7 +67,7 @@ function sourceOf(note, number, sources) {
       'span',
       { class: 'what' },
       h('b', {}, titleOf(note)),
-      quotes.map((quote) => h('q', {}, quote)),
+      quotes.map((quote) => h(note.text.includes(quote) ? 'q' : 'span', { class: 'shows' }, quote)),
       h('span', { class: 'meta' }, topic && topicTag(topic), h('span', {}, at)),
     ),
     page.kind !== 'text' && h('img', { src: `/api/pages/${page.id}/reading`, 'data-kind': page.kind, alt: '', loading: 'lazy' }),

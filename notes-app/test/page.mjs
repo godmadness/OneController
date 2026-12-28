@@ -1,4 +1,5 @@
-// The single page without a server, in a browser whose storage misbehaves the way Safari's does.
+// The single page without a server, in a browser whose storage misbehaves the way Safari's does,
+// and with a stand-in for the Claude that claude.ai offers to pages.
 //
 //   npm run test:page
 
@@ -44,16 +45,50 @@ function breakable() {
   };
 }
 
-async function visit(context, before = () => {}) {
+/** What claude.use('sample') gives: it keeps what it was asked, and answers with `window.answers` in turn. */
+function claudeFor(answers) {
+  window.asked = [];
+  window.answers = answers;
+  const sizeOf = async (blob) => {
+    const { width, height } = await createImageBitmap(blob);
+    return { width, height, type: blob.type };
+  };
+  const json = async (prompt, { images = [], ...options }) => {
+    window.asked.push({ prompt, options, images: await Promise.all(images.map(sizeOf)) });
+    const answer = window.answers.shift();
+    if (answer.code) throw answer;
+    return answer;
+  };
+  window.claude = { use: async (name) => (name === 'sample' ? { json } : null) };
+}
+
+async function visit(context, answers) {
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.faults = [];
   page.on('pageerror', (error) => page.faults.push(error.stack));
   await page.addInitScript(breakable);
-  await page.addInitScript(before);
+  if (answers) await page.addInitScript(claudeFor, answers);
   await page.goto(address);
   await page.waitForSelector('#sheet .paper');
   return page;
+}
+
+/** Writes into the notebook who has read the pages with pictures. */
+function readBy(name) {
+  return new Promise((done) => {
+    const opening = indexedDB.open('notes', 1);
+    opening.onsuccess = () => {
+      const work = opening.result.transaction('files', 'readwrite');
+      const files = work.objectStore('files');
+      const loading = files.get('notes.json');
+      loading.onsuccess = () => {
+        for (const page of loading.result.pages) if (page.kind !== 'text') page.reader = name;
+        files.put(loading.result, 'notes.json');
+      };
+      work.oncomplete = done;
+    };
+  });
 }
 
 const newVisitor = () => browser.newContext({ viewport: { width: 1180, height: 820 } });
@@ -64,6 +99,10 @@ const said = (page) => page.locator('#toasts').innerText();
 async function write(page, text) {
   await page.click('[data-tool=type]');
   await page.keyboard.insertText(text);
+  await finish(page);
+}
+
+async function finish(page) {
   await page.click('#done');
   await page.waitForFunction(() => {
     const done = document.querySelector('#done');
@@ -71,7 +110,87 @@ async function write(page, text) {
   });
 }
 
+/** A few waves of ink from edge to edge, as a full page has. */
+async function draw(page, { lines = 7, wide = 1000 } = {}) {
+  const { x, y } = await page.locator('#sheet .paper').boundingBox();
+  for (let line = 0; line < lines; line++) {
+    await page.mouse.move(x + 60, y + 90 + line * 90);
+    await page.mouse.down();
+    for (let i = 1; i <= wide / 20; i++) await page.mouse.move(x + 60 + i * 20, y + 90 + line * 90 + (i % 2) * 14);
+    await page.mouse.up();
+  }
+  await finish(page);
+}
+
+const reading = async (page) => {
+  await page.waitForFunction(() => fetch('/api/library').then((answer) => answer.json()).then(({ pages }) => pages.every((each) => each.state !== 'waiting')));
+  const { pages, notes } = await library(page);
+  return { page: pages.at(-1), note: notes.at(-1) };
+};
+const SEEN = { about: 'Конспект про волны.', points: ['Рисунок: семь волн.', 'Стрелка ведёт к гребню.'], title: 'Волны', topic: 'Физика', related: ['n2', 'n999'], doubt: '', sure: true };
+
 const checks = {
+  async 'Claude looks at the whole page and at its halves, and the note says what is on it'() {
+    const page = await visit(await newVisitor(), [{ notes: [SEEN] }, { answer: [{ text: 'Семь волн.', from: [{ note: 'n37', shows: 'рисунок с волнами' }] }] }]);
+    await draw(page);
+    const { note } = await reading(page);
+    assert.deepEqual([note.title, note.text, note.links], ['Волны', 'Конспект про волны.\n• Рисунок: семь волн.\n• Стрелка ведёт к гребню.', ['n2']]);
+    const [{ images, options, prompt }] = await page.evaluate(() => window.asked);
+    assert.deepEqual([options.model, options.effort, options.cache], ['claude-haiku-5-5', 'high', false]);
+    assert.equal(images.length, 3);
+    for (const { width, height } of images.slice(1)) assert.ok(Math.ceil(width / 28) * Math.ceil(height / 28) <= 1568 && Math.max(width, height) <= 1568);
+    assert.match(prompt, /Picture 1 is the whole page\. The 2 pictures after it show its left and its right half/);
+
+    await page.evaluate((id) => (location.hash = `#/note/${id}`), note.id);
+    await page.getByRole('heading', { name: 'Что на листе' }).waitFor();
+    assert.deepEqual(await page.locator('.seen li').allInnerTexts(), SEEN.points);
+    await page.click('#tab-ask');
+    await page.fill('#ask textarea', 'сколько волн я нарисовал?');
+    await page.click('#ask .send');
+    assert.match(await page.locator('.answer .source').innerText(), /Волны\s+рисунок с волнами/);
+    const [, question] = await page.evaluate(() => window.asked);
+    assert.match(question.prompt, new RegExp(`Picture 1 is the page of ${note.id}\\.`));
+    assert.deepEqual(page.faults, []);
+  },
+
+  async 'a short note goes in as it is'() {
+    const page = await visit(await newVisitor(), [{ notes: [SEEN] }]);
+    await draw(page, { lines: 1, wide: 300 });
+    await reading(page);
+    const [{ images, prompt }] = await page.evaluate(() => window.asked);
+    assert.equal(images.length, 1);
+    assert.doesNotMatch(prompt, /Picture 1 is the whole page/);
+  },
+
+  async 'without a yes to Claude the page goes on alone, and with one it looks at what is waiting'() {
+    const context = await newVisitor();
+    const page = await visit(context, [{ code: 'not_granted', message: 'no' }]);
+    await draw(page);
+    assert.match((await reading(page)).page.problem, /здесь он недоступен/);
+    await page.close();
+    const later = await visit(context, [{ notes: [SEEN] }]);
+    assert.equal((await reading(later)).note.title, 'Волны');
+    await later.close();
+    const last = await visit(context, []);
+    assert.equal((await reading(last)).note.title, 'Волны');
+    assert.equal(await last.evaluate(() => window.asked.length), 0); // everything has been looked at
+  },
+
+  async 'a page that was only copied out gets a proper look, and keeps the old text if Claude is busy'() {
+    const context = await newVisitor();
+    const page = await visit(context, [{ notes: [{ ...SEEN, about: 'Старое', points: [] }] }]);
+    await draw(page);
+    await reading(page);
+    await page.evaluate(readBy, 'page');
+    await page.close();
+    const busy = await visit(context, [{ code: 'rate_limited', message: 'later' }]);
+    const { page: still, note } = await reading(busy);
+    assert.deepEqual([still.state, note.text], ['done', 'Старое']);
+    await busy.close();
+    const calm = await visit(context, [{ notes: [SEEN] }]);
+    assert.match((await reading(calm)).note.text, /^Конспект про волны/);
+  },
+
   async 'a connection lost in the background is made again, unnoticed'() {
     const context = await newVisitor();
     const page = await visit(context);

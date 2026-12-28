@@ -236,6 +236,27 @@ describe('the notebook', () => {
     assert.equal(notesOf(library, note.page)[0].title, 'Энергия покоя');
   });
 
+  test('looks again at pictures that an earlier kind of reader has read, and keeps the old reading if that fails', async () => {
+    const earlier = fakeReader([[{ text: 'F = та', title: 'Старое', topic: 'Т' }], [{ text: 'x', title: 'Напечатано', topic: 'Т' }]]);
+    const first = await open(earlier);
+    const [note] = await drawn(first);
+    await typed(first, 'Напечатанный лист');
+
+    const later = (answers) => ({ ...fakeReader(answers), name: 'later' });
+    const failing = later([new Error('no connection')]);
+    const second = await open(failing);
+    await second.idle();
+    assert.equal(failing.calls.length, 1); // typed text needs no second look
+    assert.deepEqual([second.snapshot().pages[0].state, notesOf(second, note.page)[0].title], ['done', 'Старое']);
+
+    const third = await open(later([[{ text: 'F = ma', title: 'Новое', topic: 'Т' }]]));
+    await third.idle();
+    assert.equal(notesOf(third, note.page)[0].title, 'Новое');
+    const calm = later([]);
+    await (await open(calm)).idle();
+    assert.equal(calm.calls.length, 0);
+  });
+
   test('keeps the page when reading fails, and says so', async () => {
     const failure = Object.assign(new Error('secret detail'), { forPerson: 'Ключ не подошёл.' });
     const library = await open(fakeReader([failure, [{ text: 'ok', title: 'Ок', topic: 'Т' }]]));
@@ -265,6 +286,22 @@ describe('the notebook', () => {
 
   test('refuses an empty page', async () => {
     await assert.rejects((await open()).addPage({ from: 'sheet', paper: 'blank', typed: ' \n' }), { status: 400 });
+  });
+});
+
+describe('a question', () => {
+  test('comes to the reader with a way to look at the page itself', async () => {
+    const reader = fakeReader([[{ text: 'Рисунок', title: 'Рисунок', topic: 'Т' }], [{ text: 'x', title: 'Текст', topic: 'Т' }]]);
+    reader.ask = async ({ notes }) => {
+      assert.deepEqual(notes.map((note) => note.typed), [false, true]);
+      assert.deepEqual([...(await notes[0].picture()).bytes], [...INK.bytes]);
+      assert.ok(!notes[1].picture);
+      return { parts: [{ text: 'Вот', notes: [notes[0].id, 'n999'] }], sources: [{ note: 'n999', quote: '' }] };
+    };
+    const library = await open(reader);
+    const [note] = await drawn(library);
+    await typed(library, 'Текст');
+    assert.deepEqual(await library.ask('что нарисовано?'), { parts: [{ text: 'Вот', notes: [note.id] }], sources: [] });
   });
 });
 

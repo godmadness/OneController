@@ -712,10 +712,23 @@ img[data-kind='ink'] {
   font-size: 14px;
 }
 
-.reading {
-  color: var(--soft);
-  white-space: pre-wrap;
+.seen {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
   overflow-wrap: anywhere;
+}
+
+.seen ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: var(--soft);
+}
+
+.seen li::marker {
+  color: var(--soft);
 }
 
 .note-link {
@@ -844,7 +857,7 @@ img[data-kind='ink'] {
   font-weight: 600;
 }
 
-.source q {
+.shows {
   color: var(--soft);
   quotes: '«' '»';
 }

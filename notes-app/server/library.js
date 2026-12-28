@@ -18,6 +18,7 @@ export class Library {
   #now;
   #data;
   #queue = [];
+  #secondLook = new Set(); // pages in the queue that have been read before
   #work = null;
   #boot = Math.random().toString(36).slice(2, 8);
   #revision = 0;
@@ -30,8 +31,10 @@ export class Library {
     library.#data = (await store.load()) ?? { next: 1, pages: [], notes: [], topics: [], examples: [] };
 
     for (const page of library.#data.pages) {
-      // Every start gives another chance to pages that were not read, or only by the stub.
-      const outgrown = page.reader === 'stub' && reader.name !== 'stub';
+      // Every start gives another chance to pages that were not read. What the stub sorted, and pictures
+      // that another reader has seen, are read again too. If that fails, the old reading simply stays.
+      const outgrown = reader.name !== 'stub' && page.reader !== reader.name && (page.reader === 'stub' || page.kind !== 'text');
+      if (page.state === 'done' && outgrown) library.#secondLook.add(page);
       if (page.state !== 'done' || outgrown) library.#enqueue(page);
     }
     return library;
@@ -113,6 +116,7 @@ export class Library {
 
   async retry(pageId) {
     const page = this.#page(pageId);
+    this.#secondLook.delete(page); // the person is waiting for it, so a failure has to be seen
     this.#enqueue(page);
     await this.#changed();
   }
@@ -176,11 +180,7 @@ export class Library {
     if (!notes.length) {
       return { parts: [{ text: 'Искать пока негде: ни одной прочитанной записи.', notes: [] }], sources: [] };
     }
-    const at = new Map(this.#data.pages.map((page) => [page.id, page.at]));
-    const answer = await this.#reader.ask({
-      question: text,
-      notes: notes.map((note) => ({ ...this.#forReader(note), at: at.get(note.page) })),
-    });
+    const answer = await this.#reader.ask({ question: text, notes: notes.map((note) => this.#withPage(note)) });
 
     const known = new Set(notes.map((note) => note.id));
     return {
@@ -228,6 +228,7 @@ export class Library {
       problem = error.forPerson ?? 'Лист сохранён, но прочитать его не вышло.';
     }
     if (this.#queue.includes(page)) return; // asked for again in the meantime
+    if (this.#secondLook.delete(page)) problem = null;
     page.state = problem ? 'failed' : 'done';
     if (problem) page.problem = problem;
     await this.#changed();
@@ -325,6 +326,12 @@ export class Library {
 
   #forReader(note) {
     return { id: note.id, title: note.title, topic: this.#topicName(note), text: note.text, sure: note.sure };
+  }
+
+  /** For a question the reader can also look at the page itself. */
+  #withPage(note) {
+    const { id, at, kind, reading } = this.#page(note.page);
+    return { ...this.#forReader(note), page: id, at, typed: kind === 'text', picture: reading && (() => this.#store.open(reading)) };
   }
 
   #others(pageId) {

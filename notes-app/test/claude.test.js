@@ -10,7 +10,9 @@ import { createClaude } from '../server/ai/claude.js';
 
 const PNG = { type: 'image/png', bytes: new Uint8Array([137, 80, 78, 71]) };
 const PAGE = { typed: '', image: PNG, topics: [], examples: [], known: [], labels: null, parts: null };
-const NOTE = { text: 'F = ma', title: 'Второй закон', topic: 'Физика', related: [], doubt: '', sure: true };
+const FILED = { title: 'Второй закон', topic: 'Физика', related: [], doubt: '', sure: true };
+const SEEN = { about: 'Конспект: F = ma.', points: ['Рисунок: брусок на склоне.', 'К четвергу: задачи 12, 15'], ...FILED };
+const NOTE = { text: 'Конспект: F = ma.\n• Рисунок: брусок на склоне.\n• К четвергу: задачи 12, 15', ...FILED };
 
 let server;
 let claude;
@@ -39,15 +41,15 @@ beforeEach(() => {
 const message = (content, stop_reason = 'end_turn') => ({
   body: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content, stop_reason, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } },
 });
-const text = (value, citations = null) => ({ type: 'text', text: value, citations });
+const text = (value) => ({ type: 'text', text: value });
 const thinking = { type: 'thinking', thinking: '', signature: 'sig' };
 const filed = (...notes) => message([thinking, text(JSON.stringify({ notes }))]);
 const failure = (status, type, said) => ({ status, body: { type: 'error', error: { type, message: said } } });
-const textIn = (request) => request.body.messages[0].content.find((block) => block.type === 'text').text;
+const textIn = (request) => request.body.messages[0].content.filter((block) => block.type === 'text').map((block) => block.text).join('\n\n');
 
-describe('reading a page', () => {
-  test('sends the picture and gets notes back, also when thinking comes first', async () => {
-    answers = [filed(NOTE)];
+describe('looking at a page', () => {
+  test('sends the picture and gets back what the page tells, also when thinking comes first', async () => {
+    answers = [filed(SEEN)];
     assert.deepEqual(await claude.read(PAGE), { notes: [NOTE] });
 
     const [{ url, headers, body }] = asked;
@@ -62,8 +64,18 @@ describe('reading a page', () => {
     for (const refused of ['temperature', 'top_p', 'top_k', 'thinking']) assert.equal(refused in body, false);
   });
 
+  test('asks for the meaning of the page with its drawings, not for a typed copy', async () => {
+    answers = [filed(SEEN)];
+    await claude.read(PAGE);
+    const { system, output_config: { format } } = asked[0].body;
+    assert.match(system, /photo of a diary page/);
+    assert.match(system, /drawings, diagrams, tables/);
+    assert.doesNotMatch(system, /word for word/);
+    assert.deepEqual(Object.keys(format.schema.properties.notes.items.properties).slice(0, 2), ['about', 'points']);
+  });
+
   test('shows the topics, the corrections and the earlier notes', async () => {
-    answers = [filed(NOTE)];
+    answers = [filed(SEEN)];
     await claude.read({
       ...PAGE,
       topics: ['Физика', 'История'],
@@ -84,7 +96,7 @@ describe('reading a page', () => {
   });
 
   test('says how many notes there are once the person has decided it', async () => {
-    answers = [filed(NOTE, NOTE), filed(NOTE), filed(NOTE)];
+    answers = [filed(SEEN, SEEN), filed(SEEN), filed(SEEN)];
     await claude.read({ ...PAGE, parts: 2 });
     await claude.read({ ...PAGE, parts: 1 });
     await claude.read({ ...PAGE, parts: 1, labels: [{ title: 'Моё', topic: 'Моя тема' }] });
@@ -95,73 +107,84 @@ describe('reading a page', () => {
 
   test('keeps typed text as it was typed', async () => {
     const typed = 'Кинетичиская  энергия\n\nс ошипкой';
-    answers = [filed({ ...NOTE, text: 'Кинетическая энергия с ошибкой' })];
+    answers = [filed({ ...FILED, text: '' })];
     const { notes } = await claude.read({ ...PAGE, typed, image: null });
     assert.equal(notes[0].text, typed);
     assert.equal(asked[0].body.messages[0].content.length, 1);
   });
 
   test('takes the parts from the model when a typed page holds two subjects', async () => {
-    answers = [filed({ ...NOTE, text: 'физика' }, { ...NOTE, text: 'покупки' })];
+    answers = [filed({ ...FILED, text: 'физика' }, { ...FILED, text: 'покупки' })];
     const { notes } = await claude.read({ ...PAGE, typed: 'физика\n\nпокупки', image: null });
     assert.deepEqual(notes.map((note) => note.text), ['физика', 'покупки']);
   });
 
-  test('does not call Claude for a page with nothing to read', async () => {
+  test('does not call Claude for a page with nothing to look at', async () => {
     await assert.rejects(claude.read({ ...PAGE, image: null }), (error) => /Подпиши лист сам/.test(error.forPerson));
     assert.equal(asked.length, 0);
   });
 });
 
 describe('answering a question', () => {
+  const picture = (byte) => async () => ({ type: 'image/png', bytes: new Uint8Array([byte]) });
   const notes = [
-    { id: 'n1', title: 'Второй закон', topic: 'Физика', text: 'Сила равна массе на ускорение.', sure: true, at: '2026-12-01T10:00:00.000Z' },
-    { id: 'n2', title: '', topic: '', text: 'Купить мел.', sure: false, at: '2026-12-02T10:00:00.000Z' },
+    { id: 'n1', page: 'p1', title: 'Второй закон', topic: 'Физика', text: 'Сила равна массе на ускорение.', sure: true, typed: true, at: '2026-12-01T10:00:00.000Z' },
+    { id: 'n2', page: 'p2', title: 'Брусок', topic: 'Физика', text: 'Рисунок: сила трения вдоль склона.', sure: true, typed: false, picture: picture(2), at: '2026-12-02T10:00:00.000Z' },
+    { id: 'n3', page: 'p2', title: 'Покупки', topic: 'Дела', text: 'Купить мел.', sure: false, typed: false, picture: picture(2), at: '2026-12-02T10:00:00.000Z' },
+    { id: 'n4', page: 'p4', title: 'Кот', topic: '', text: 'Рисунок кота.', sure: true, typed: false, picture: picture(4), at: '2026-12-03T10:00:00.000Z' },
   ];
-  const cite = (index, quote) => ({ type: 'char_location', cited_text: quote, document_index: index, document_title: null, start_char_index: 0, end_char_index: 5 });
+  const answered = (...answer) => message([thinking, text(JSON.stringify({ answer }))]);
+  const picturesIn = ({ body }) => body.messages[0].content.filter((block) => block.type === 'image').map((block) => [...Buffer.from(block.source.data, 'base64')]);
 
-  test('sends the notes as documents and turns citations into links', async () => {
-    answers = [message([thinking, text('Сила это масса на ускорение', [cite(0, 'Сила равна массе на ускорение. ')]), text('. Ещё нужен мел', [cite(1, 'Купить мел.')]), text('.')])];
+  test('gives the notes as text, the closest pages as pictures, and gets links to the notes back', async () => {
+    answers = [answered({ text: 'Сила это масса на ускорение.', from: [{ note: 'n1', shows: ' Сила равна массе ' }] }, { text: 'На склоне есть трение', from: [{ note: 'n2', shows: 'стрелка вдоль склона' }, { note: 'n2', shows: 'подпись' }] }, { text: '.', from: [] })];
     const answer = await claude.ask({ question: 'что такое сила?', notes });
     assert.deepEqual(answer, {
       parts: [
-        { text: 'Сила это масса на ускорение', notes: ['n1'] },
-        { text: '. Ещё нужен мел', notes: ['n2'] },
+        { text: 'Сила это масса на ускорение.', notes: ['n1'] },
+        { text: ' На склоне есть трение', notes: ['n2'] },
         { text: '.', notes: [] },
       ],
       sources: [
-        { note: 'n1', quote: 'Сила равна массе на ускорение.' },
-        { note: 'n2', quote: 'Купить мел.' },
+        { note: 'n1', quote: 'Сила равна массе' },
+        { note: 'n2', quote: 'стрелка вдоль склона' },
+        { note: 'n2', quote: 'подпись' },
       ],
     });
 
-    const { body } = asked[0];
-    const [first, second, question] = body.messages[0].content;
-    assert.deepEqual(first, {
-      type: 'document',
-      title: 'Второй закон',
-      context: 'Topic: Физика. Written on 2026-12-01.',
-      source: { type: 'text', media_type: 'text/plain', data: 'Сила равна массе на ускорение.' },
-      citations: { enabled: true },
-    });
-    assert.equal(second.title, 'Без заголовка');
-    assert.deepEqual(second.cache_control, { type: 'ephemeral' });
-    assert.match(question.text, /^Today is \d{4}-\d\d-\d\d\.\n\nQuestion: что такое сила\?$/);
-    assert.equal('format' in body.output_config, false); // can't be combined with citations
+    const said = textIn(asked[0]);
+    assert.match(said, /\{"id":"n1","title":"Второй закон","topic":"Физика","written":"2026-12-01","text":"Сила равна массе на ускорение\."\}/);
+    assert.match(said, /"id":"n2".*"seen":"Рисунок: сила трения вдоль склона\."/);
+    assert.match(said, /Picture 1 is the page of n2\.\nToday is \d{4}-\d\d-\d\d\.\nQuestion: что такое сила\?$/);
+    assert.deepEqual(picturesIn(asked[0]), [[2]]); // the cat has nothing to do with it
+    assert.deepEqual(asked[0].body.messages[0].content[0].cache_control, { type: 'ephemeral' });
+  });
+
+  test('looks at the newest pages when no word of the question is in the notes', async () => {
+    answers = [answered({ text: 'A cat.', from: [{ note: 'n4', shows: 'кот' }] })];
+    await claude.ask({ question: 'which animal did I draw?', notes });
+    assert.deepEqual(picturesIn(asked[0]), [[4], [2]]);
+    assert.match(textIn(asked[0]), /Picture 1 is the page of n4\.\nPicture 2 is the page of n3 and n2\./);
+  });
+
+  test('answers without a picture that can not be opened', async () => {
+    answers = [answered({ text: 'Ответ', from: [] })];
+    const lost = { ...notes[1], picture: async () => assert.fail('gone') };
+    await claude.ask({ question: 'трение', notes: [notes[0], lost] });
+    assert.deepEqual(picturesIn(asked[0]), []);
   });
 
   test('picks the closest and the newest notes when there are too many', async () => {
     const filler = 'слово '.repeat(1000);
-    const many = Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, title: `Лист ${i}`, topic: '', text: filler, sure: true, at: '2026-12-01T10:00:00.000Z' }));
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, page: `p${i}`, title: `Лист ${i}`, topic: '', text: filler, sure: true, typed: true, at: '2026-12-01T10:00:00.000Z' }));
     many[3].text = 'Фотосинтез идёт в хлоропластах.';
-    answers = [message([text('Ответ', [cite(0, 'Фотосинтез')])])];
+    answers = [answered({ text: 'Ответ', from: [{ note: 'n3', shows: 'Фотосинтез' }] })];
     const { sources } = await claude.ask({ question: 'где идёт фотосинтез?', notes: many });
 
-    const titles = asked[0].body.messages[0].content.filter((block) => block.type === 'document').map((block) => block.title);
-    const size = asked[0].body.messages[0].content.reduce((sum, block) => sum + (block.source?.data.length ?? 0), 0);
-    assert.ok(size < 120_000);
-    assert.ok(titles.includes('Лист 3') && titles.includes('Лист 59') && !titles.includes('Лист 10'));
-    assert.equal(sources[0].note, 'n3'); // the index counts what was sent, not what is in the notebook
+    const said = textIn(asked[0]);
+    assert.ok(said.length < 110_000);
+    assert.ok(said.includes('"Лист 3"') && said.includes('"Лист 59"') && !said.includes('"Лист 10"'));
+    assert.equal(sources[0].note, 'n3');
   });
 });
 
@@ -179,13 +202,14 @@ describe('when something goes wrong', () => {
     assert.match(await said(message([text('{"notes": [')], 'max_tokens')), /Слишком длинно/);
     assert.match(await said(message([text('{}')], 'schema_enforcement_failed')), /непонятно/);
     assert.match(await said(message([text('не JSON')])), /непонятно/);
+    assert.match(await said(filed({ ...SEEN, about: ' ', points: [''] })), /непонятно/);
     assert.match(await said(failure(401, 'authentication_error', 'invalid x-api-key')), /не принял ключ/);
     assert.match(await said(failure(400, 'invalid_request_error', 'Your credit balance is too low')), /кончились деньги/);
     assert.match(await said(failure(400, 'invalid_request_error', 'bad image')), /не смог/);
   });
 
   test('a busy API is tried again before giving up', async () => {
-    answers = [failure(529, 'overloaded_error', 'Overloaded'), filed(NOTE)];
+    answers = [failure(529, 'overloaded_error', 'Overloaded'), filed(SEEN)];
     assert.equal((await claude.read(PAGE)).notes[0].title, NOTE.title);
     assert.equal(asked.length, 2);
     assert.match(await said(failure(529, 'overloaded_error', 'Overloaded'), 3), /перегружен/);
