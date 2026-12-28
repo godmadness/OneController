@@ -2,7 +2,7 @@
 // Endings are cut for Russian and English so that "закон", "законы" and "закона" meet.
 
 const ENDINGS =
-  /(иями|ями|ами|ого|его|ому|ему|ыми|ими|ах|ях|ов|ев|ей|ой|ий|ый|ам|ям|ом|ем|ую|юю|ая|яя|ое|ее|ые|ие|ия|ию|ии|а|я|о|е|ы|и|у|ю|ь|й|ing|ed|(?<!s)s)$/;
+  /(иями|ями|ами|ого|его|ому|ему|ыми|ими|ах|ях|ов|ев|ей|ой|ий|ый|ам|ям|ом|ем|ую|юю|ая|яя|ое|ее|ые|ие|ия|ию|ии|а|я|о|е|ы|и|у|ю|ь|й|ing|ed|s)$/;
 
 const COMMON = new Set(
   `и в во не на я с со как а то все она так его но да ты к у же вы за бы по ее мне было вот от
@@ -18,7 +18,7 @@ export function stems(text) {
   const result = [];
   for (const word of words) {
     if (word.length < 3 || COMMON.has(word)) continue;
-    const root = word.replace(ENDINGS, '');
+    const root = word.endsWith('ss') ? word : word.replace(ENDINGS, '');
     result.push((root.length >= 3 ? root : word).slice(0, 7));
   }
   return result;

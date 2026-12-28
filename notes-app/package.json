@@ -11,7 +11,8 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "demo": "node --env-file-if-exists=.env server/index.js --demo",
     "test": "node --test test/*.test.js",
-    "test:pencil": "node test/pencil.mjs"
+    "test:pencil": "node test/pencil.mjs",
+    "page": "node page/build.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0"

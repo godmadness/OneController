@@ -140,7 +140,7 @@ async function ask({ question, notes }) {
 
 /** The line that shares most words with the question, or the one after it if that is the heading. */
 function closestLine(question, text) {
-  const lines = text.split(/\n+|(?<=[.!?])\s+/).map((line) => line.trim()).filter(Boolean);
+  const lines = text.replace(/([.!?])\s+/g, '$1\n').split('\n').map((line) => line.trim()).filter(Boolean);
   const [best] = rank(question, lines.map((line, i) => ({ text: line, i })));
   return lines[best.document.i || 1] ?? lines[0];
 }
