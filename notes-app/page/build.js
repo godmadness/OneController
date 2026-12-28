@@ -20,6 +20,7 @@ const copies = {
   'server/text.js': 'server/text.js',
   'server/ai/stub.js': 'server/ai/stub.js',
   'page/here.js': 'here.js',
+  'page/box.js': 'box.js',
   'page/sample.js': 'sample.js',
 };
 for (const [from, to] of Object.entries(copies)) await cp(path.join(HOME, from), path.join(OUT, to), { recursive: true });

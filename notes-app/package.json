@@ -12,6 +12,7 @@
     "demo": "node --env-file-if-exists=.env server/index.js --demo",
     "test": "node --test test/*.test.js",
     "test:pencil": "node test/pencil.mjs",
+    "test:page": "node page/build.js && node test/page.mjs",
     "page": "node page/build.js"
   },
   "dependencies": {

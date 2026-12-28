@@ -2,6 +2,8 @@
 // The server's own code runs inside the page, and the notes stay in this browser.
 // Loaded before the app, which talks to /api as usual.
 
+import { Box, MemoryBox } from './box.js';
+import { h } from './js/dom.js';
 import SampleClient from './sample.js';
 import { createClaude } from './server/ai/claude.js';
 import { createStub } from './server/ai/stub.js';
@@ -29,37 +31,6 @@ for (const name of ['localStorage', 'sessionStorage']) {
   }
 }
 
-function openBox() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('notes', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('files');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  }).then((database) => {
-    const run = (mode, act) =>
-      new Promise((resolve, reject) => {
-        const work = database.transaction('files', mode);
-        const request = act(work.objectStore('files'));
-        work.oncomplete = () => resolve(request.result);
-        work.onabort = () => reject(work.error ?? request.error);
-      });
-    return {
-      get: (name) => run('readonly', (files) => files.get(name)),
-      put: (name, value) => run('readwrite', (files) => files.put(value, name)),
-      add: (name, value) => run('readwrite', (files) => files.add(value, name)), // refuses to replace
-    };
-  });
-}
-
-function memoryBox() {
-  const files = new Map();
-  return {
-    get: async (name) => files.get(name),
-    put: async (name, value) => void files.set(name, structuredClone(value)),
-    add: async (name, value) => void files.set(name, value),
-  };
-}
-
 class PageStore {
   constructor(box) {
     this.box = box;
@@ -72,17 +43,14 @@ class PageStore {
     return data;
   }
 
-  save(data) {
-    return this.box.put('notes.json', data);
+  async save(data) {
+    if (!steppedAside) await this.box.put('notes.json', data);
   }
 
+  /** The name is new every time, so an original can't take the place of another one. */
   async keepOriginal(id, { type, bytes }) {
-    const file = `originals/${id}`;
-    try {
-      await this.box.add(file, { type, bytes });
-    } catch (error) {
-      throw error?.name === 'ConstraintError' ? Object.assign(new Error('taken'), { code: 'EEXIST' }) : error;
-    }
+    const file = `originals/${id}-${Math.random().toString(36).slice(2, 10)}`;
+    await this.box.add(file, { type, bytes });
     return { file, type, size: bytes.length };
   }
 
@@ -95,6 +63,54 @@ class PageStore {
   open({ file }) {
     return this.box.get(file);
   }
+}
+
+/** The notebook of this browser. If it can't be read now, it is left alone and a new one lives in memory. */
+async function openNotebook(reader) {
+  try {
+    return await Library.open({ store: new PageStore(new Box(storageChanged)), reader });
+  } catch (error) {
+    warn(`Safari не открыл сохранённые записи (${error.name}). Обнови страницу: новые пока живут, только пока она открыта.`);
+    return Library.open({ store: new PageStore(new MemoryBox()), reader });
+  }
+}
+
+function storageChanged(error) {
+  if (!error) return warn(null);
+  if (error.name === 'QuotaExceededError') return warn('В Safari кончилось место. Новые записи живут, пока страница открыта.');
+  warn(`Safari пока не даёт сохранить (${error.name}). Не закрывай страницу, я пробую ещё.`);
+}
+
+/** Unlike a toast it stays until the trouble is over. */
+function warn(text) {
+  document.querySelector('.toast.warning')?.remove();
+  if (!text) return;
+  console.warn(text);
+  document.querySelector('#toasts').append(h('div', { class: 'toast warning' }, text));
+}
+
+// ——— Two windows with one notebook would write over each other: the newest has it, the older one steps aside ———
+
+const COVER = `display: grid; place-content: center; justify-items: center; gap: 20px; box-sizing: border-box;
+  width: 100%; height: 100%; max-width: none; max-height: none; border: 0; color: var(--ink); background: var(--desk)`;
+let steppedAside = false;
+
+function takeNotebook() {
+  return new Promise((ready) => {
+    if (!navigator.locks) return ready();
+    navigator.locks
+      .request('notebook', { steal: true }, () => new Promise(() => ready()))
+      .catch((error) => (error.name === 'AbortError' ? stepAside() : ready()));
+  });
+}
+
+function stepAside() {
+  steppedAside = true;
+  const back = h('button', { class: 'primary', onclick: () => location.reload() }, 'Продолжить здесь');
+  const cover = h('dialog', { style: COVER }, h('p', {}, 'Тетрадь открыта в другом окне.'), back);
+  cover.addEventListener('cancel', (event) => event.preventDefault());
+  document.body.append(cover);
+  cover.showModal();
 }
 
 function base64(bytes) {
@@ -136,16 +152,16 @@ function chooseReader() {
 // ——— /api, answered here ———
 
 async function start() {
-  const box = await openBox().catch(memoryBox);
+  await takeNotebook();
   const reader = chooseReader();
-  const library = await Library.open({ store: new PageStore(box), reader });
+  const library = await openNotebook(reader);
   if (!library.snapshot().pages.length) {
     reader.samples = true;
     await fill(library);
     await library.idle();
     reader.samples = false;
   }
-  const handle = createApp({ library });
+  const handle = createApp({ library, stumble: ({ name, message }) => `Внутри страницы сбой: ${name}, ${message}.` });
 
   const answer = (address, { method = 'GET', headers, body } = {}) =>
     handle({

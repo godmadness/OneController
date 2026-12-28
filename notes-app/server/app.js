@@ -7,7 +7,10 @@ const PICTURES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/heic',
 const READABLE = new Set(['image/png', 'image/jpeg', 'image/webp']); // what the model accepts
 const PAPERS = new Set(['blank', 'lines', 'grid']);
 
-export function createApp({ library, asset }) {
+const STUMBLE = () => 'Сервер споткнулся. Подробности в его консоли.';
+
+/** `stumble(error)` is what the person sees when something breaks that nobody expected. */
+export function createApp({ library, asset, stumble = STUMBLE }) {
   const routes = [
     ['GET', /^\/api\/library$/, getLibrary],
     ['POST', /^\/api\/pages$/, addPage],
@@ -39,7 +42,7 @@ export function createApp({ library, asset }) {
         return json({ error: error.forPerson }, 502);
       }
       console.error(error);
-      return json({ error: 'Сервер споткнулся. Подробности в его консоли.' }, 500);
+      return json({ error: stumble(error) }, 500);
     }
   };
 

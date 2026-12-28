@@ -6,17 +6,17 @@
 // Needs Playwright with Chromium: npm install --no-save playwright && npx playwright install chromium
 
 import assert from 'node:assert/strict';
-import { execSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { chromium } from './playwright.mjs';
+
 const HOME = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 3999;
 
-const { chromium } = findPlaywright();
 const data = await mkdtemp(path.join(tmpdir(), 'notes-pencil-'));
 const app = spawn(process.execPath, ['server/index.js'], { cwd: HOME, env: { ...process.env, ANTHROPIC_API_KEY: '', PORT, DATA_DIR: data } });
 await new Promise((resolve, reject) => {
@@ -192,17 +192,4 @@ async function likeSafari({ page }) {
 function middle(element) {
   const { left, top, width, height } = element.getBoundingClientRect();
   return [left + width / 2, top + height / 2];
-}
-
-/** In this project, or among the global packages. */
-function findPlaywright() {
-  for (const place of [() => import.meta.url, () => `${execSync('npm root -g', { encoding: 'utf8' }).trim()}/`]) {
-    try {
-      return createRequire(place())('playwright');
-    } catch {
-      // Look in the next place.
-    }
-  }
-  console.error('Playwright is missing: npm install --no-save playwright && npx playwright install chromium');
-  process.exit(1);
 }
