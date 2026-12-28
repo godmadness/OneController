@@ -1,0 +1,19 @@
+{
+  "name": "notes-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Handwritten notes for iPad that sort themselves",
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "demo": "node --env-file-if-exists=.env server/index.js --demo",
+    "test": "node --test test/*.test.js",
+    "test:pencil": "node test/pencil.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  }
+}

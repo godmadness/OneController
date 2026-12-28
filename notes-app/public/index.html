@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <title>Заметки</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Заметки">
+    <meta name="theme-color" content="#f3f5f9">
+    <meta name="format-detection" content="telephone=no">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/icon.png">
+    <link rel="stylesheet" href="/app.css">
+    <script type="module" src="/js/app.js"></script>
+  </head>
+  <body>
+    <svg hidden>
+      <defs>
+        <symbol id="i-blank" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/></symbol>
+        <symbol id="i-lines" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.3h16M4 14.7h16"/></symbol>
+        <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/></symbol>
+        <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m8.2 19.5-4-4a1.8 1.8 0 0 1 0-2.6l8.7-8.7a1.8 1.8 0 0 1 2.6 0l4.8 4.8a1.8 1.8 0 0 1 0 2.6l-7.9 7.9zM9 8.2l7.3 7.3M8.2 19.5H20"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 5 4 9.5 8.5 14M4.5 9.5h9.3a5.2 5.2 0 0 1 0 10.4H9.5"/></symbol>
+        <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6 11l6-6 6 6"/></symbol>
+        <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13.5M6 13l6 6 6-6"/></symbol>
+        <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol>
+        <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.4-2h5.6l1.4 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.4"/></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+      </defs>
+    </svg>
+
+    <header class="bar">
+      <nav class="tabs" aria-label="Экраны">
+        <a href="#/" id="tab-sheet">Лист</a>
+        <a href="#/graph" id="tab-graph">Граф</a>
+        <a href="#/ask" id="tab-ask">Вопрос</a>
+      </nav>
+      <div class="tools" id="tools">
+        <div class="group" role="group" aria-label="Фон листа">
+          <button class="tool" data-tool="blank" aria-label="Чистый лист"><svg class="icon"><use href="#i-blank"/></svg></button>
+          <button class="tool" data-tool="lines" aria-label="В линию"><svg class="icon"><use href="#i-lines"/></svg></button>
+          <button class="tool" data-tool="grid" aria-label="В клетку"><svg class="icon"><use href="#i-grid"/></svg></button>
+        </div>
+        <div class="group">
+          <button class="tool letters" data-tool="type" aria-label="Печатать с клавиатуры">Аа</button>
+          <button class="tool" data-tool="eraser" aria-label="Ластик"><svg class="icon"><use href="#i-eraser"/></svg></button>
+          <button class="tool" data-tool="undo" aria-label="Отменить штрих"><svg class="icon"><use href="#i-undo"/></svg></button>
+        </div>
+        <div class="group">
+          <button class="tool" data-tool="up" aria-label="Лист выше"><svg class="icon"><use href="#i-up"/></svg></button>
+          <button class="tool" data-tool="down" aria-label="Лист ниже"><svg class="icon"><use href="#i-down"/></svg></button>
+        </div>
+      </div>
+      <button class="primary" data-tool="done" id="done">Готово</button>
+    </header>
+
+    <main>
+      <section class="screen" id="sheet" hidden></section>
+      <section class="screen" id="drop" hidden></section>
+      <section class="screen" id="graph" hidden></section>
+      <section class="screen" id="ask" hidden></section>
+      <section class="screen" id="note" hidden></section>
+    </main>
+
+    <div id="toasts" role="status"></div>
+    <noscript>Без JavaScript лист не откроется.</noscript>
+  </body>
+</html>
