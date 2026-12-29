@@ -4,6 +4,7 @@
 
 import { Box, MemoryBox } from './box.js';
 import { Cloud, newBook, reachStorage } from './cloud.js';
+import { guardDraft } from './draft.js';
 import { h, toast } from './js/dom.js';
 import SampleClient from './sample.js';
 import { createClaude } from './server/ai/claude.js';
@@ -112,7 +113,11 @@ async function openNotebook(reader) {
 async function keepCopy({ store, library }) {
   try {
     const storage = await reachStorage();
-    if (storage) return (cloud = new Cloud(storage, { library, store, tell: copyChanged }));
+    if (storage) {
+      const hasSheet = document.querySelector('#sheet .paper'); // a phone has none
+      if (hasSheet) guardDraft(storage.drafts).catch((error) => console.warn('No copy of the draft:', error));
+      return (cloud = new Cloud(storage, { library, store, tell: copyChanged }));
+    }
     if (window.claude) toast('Копии на claude.ai нет: записи живут только в этом браузере.');
   } catch (error) {
     copyChanged({ level: false, problem: error }); // the notebook goes on without a copy
@@ -213,7 +218,6 @@ function chooseReader() {
 async function start() {
   await takeNotebook();
   const { store, library } = await openNotebook(chooseReader());
-  store.cloud = keepCopy({ store, library });
   const handle = createApp({ library, stumble: ({ name, message }) => `Внутри страницы сбой: ${name}, ${message}.` });
 
   const answer = async (address, { method = 'GET', headers, body } = {}) => {
@@ -259,6 +263,7 @@ async function start() {
   };
 
   await import('./js/app.js');
+  store.cloud = keepCopy({ store, library });
 }
 
 start();

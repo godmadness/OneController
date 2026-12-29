@@ -19,7 +19,8 @@ export async function reachStorage() {
   const use = async (name) => window.claude?.use(name);
   const [db, assets, user] = await Promise.all(['db', 'assets', 'user'].map((name) => use(name).catch(() => null)));
   const person = await user?.id();
-  return db && assets && person ? { rows: db.collection(`data/users/${person}`), assets } : null;
+  if (!db || !assets || !person) return null;
+  return { rows: db.collection(`data/users/${person}`), drafts: db.collection(`data/users/${person}/sheets/unfinished`), assets };
 }
 
 /** What the notebook in this browser knows about its copy: page id → [mark here, mark there], file → its id there. */

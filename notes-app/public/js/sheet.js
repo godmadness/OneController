@@ -64,6 +64,7 @@ export class Sheet {
     document.addEventListener('keydown', (event) => this.#keyDown(event));
     addEventListener('pagehide', () => this.#keepDraft());
     document.addEventListener('visibilitychange', () => document.hidden && this.#keepDraft());
+    addEventListener('storage', ({ key }) => key === 'unfinished' && this.#offerDraft());
     new ResizeObserver(() => this.fit()).observe(desk);
 
     this.#setPaper(this.#ruling);
@@ -347,7 +348,7 @@ export class Sheet {
     this.#scroller.scrollTop = 0;
     this.fit();
     clearTimeout(this.#draftTimer);
-    localStorage.removeItem('draft');
+    keep('draft', null);
     this.#offerDraft();
   }
 
@@ -362,10 +363,9 @@ export class Sheet {
   #keepDraft() {
     if (this.#saving) return;
     try {
-      if (this.isBlank) return localStorage.removeItem('draft');
+      if (this.isBlank) return keep('draft', null);
       const text = { ...this.#text, value: this.#typed };
-      const draft = { tab: tabId(), page: this.#page, paper: this.#ruling, text, ink: this.#ink.pack() };
-      localStorage.setItem('draft', JSON.stringify(draft));
+      keep('draft', { tab: tabId(), page: this.#page, paper: this.#ruling, text, ink: this.#ink.pack() });
     } catch {
       // Storage is full or switched off. The sheet itself is still on the screen.
     }
@@ -376,8 +376,8 @@ export class Sheet {
     const draft = readJson('draft');
     if (!draft) return this.#offerDraft();
     if (draft.tab === tabId()) return this.#open(draft);
-    localStorage.setItem('unfinished', JSON.stringify(draft));
-    localStorage.removeItem('draft');
+    keep('unfinished', draft);
+    keep('draft', null);
     this.#offerDraft();
   }
 
@@ -386,7 +386,7 @@ export class Sheet {
     const draft = readJson('unfinished');
     if (!draft) return;
     const drop = () => {
-      localStorage.removeItem('unfinished');
+      keep('unfinished', null);
       offer.remove();
     };
     const take = () => {
@@ -415,6 +415,12 @@ export class Sheet {
 
 function tabId() {
   return (sessionStorage.tab ??= Math.random().toString(36).slice(2));
+}
+
+function keep(key, draft) {
+  if (draft) localStorage.setItem(key, JSON.stringify(draft));
+  else localStorage.removeItem(key);
+  dispatchEvent(new Event('draft')); // page/draft.js keeps a copy
 }
 
 function readJson(key) {

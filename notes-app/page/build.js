@@ -22,6 +22,7 @@ const copies = {
   'page/here.js': 'here.js',
   'page/box.js': 'box.js',
   'page/cloud.js': 'cloud.js',
+  'page/draft.js': 'draft.js',
   'page/closer.js': 'closer.js',
   'page/sample.js': 'sample.js',
 };

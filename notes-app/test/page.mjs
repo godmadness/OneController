@@ -28,10 +28,9 @@ async function storage(request, response, [, name, id]) {
   }
   if (!clouds.has(name)) clouds.set(name, { version: 1, docs: {} });
   const cloud = clouds.get(name);
-  if (request.method === 'PUT') {
-    cloud.docs[id] = JSON.parse(body);
-    cloud.version++;
-  }
+  if (request.method !== 'GET') cloud.version++;
+  if (request.method === 'PUT') cloud.docs[id] = JSON.parse(body);
+  if (request.method === 'DELETE') delete cloud.docs[id];
   response.end(JSON.stringify(cloud));
 }
 
@@ -94,22 +93,27 @@ function storageFor(name) {
     return (await fetch(address, how)).json();
   };
   const metadata = { fromCache: false, hasPendingWrites: false };
-  const rows = {
-    doc: (id) => ({ set: (data) => ask(`/${name}/${id}`, { method: 'PUT', body: JSON.stringify(data) }) }),
+  const snapshot = (id, data) => ({ id, exists: Boolean(data), metadata, data: () => data && Object.freeze(data) });
+  const rows = (at) => ({
+    doc: (id) => ({
+      get: async () => snapshot(id, (await ask(at)).docs[id]),
+      set: (data) => ask(`${at}/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+      delete: () => ask(`${at}/${id}`, { method: 'DELETE' }),
+    }),
     onSnapshot(next) {
       let seen;
       const timer = setInterval(async () => {
-        const { version, docs } = await ask(`/${name}`);
+        const { version, docs } = await ask(at);
         if (version === seen) return;
         seen = version;
-        next({ metadata, docs: Object.entries(docs).map(([id, data]) => ({ id, exists: true, metadata, data: () => Object.freeze(data) })) });
+        next({ metadata, docs: Object.entries(docs).map(([id, data]) => snapshot(id, data)) });
       }, 60);
       return () => clearInterval(timer);
     },
-  };
+  });
   window.offers = {
     ...window.offers,
-    db: { collection: () => rows },
+    db: { collection: (path) => rows(path.endsWith('/unfinished') ? `/${name}_drafts` : `/${name}`) },
     assets: { upload: (body) => ask('/_blob', { method: 'POST', body }) },
     user: { id: async () => 'somebody' },
   };
@@ -167,7 +171,7 @@ async function finish(page) {
 }
 
 /** A few waves of ink from edge to edge, as a full page has. */
-async function draw(page, { lines = 7, wide = 1000 } = {}) {
+async function draw(page, { lines = 7, wide = 1000, unfinished = false } = {}) {
   const { x, y } = await page.locator('#sheet .paper').boundingBox();
   for (let line = 0; line < lines; line++) {
     await page.mouse.move(x + 60, y + 90 + line * 90);
@@ -175,7 +179,7 @@ async function draw(page, { lines = 7, wide = 1000 } = {}) {
     for (let i = 1; i <= wide / 20; i++) await page.mouse.move(x + 60 + i * 20, y + 90 + line * 90 + (i % 2) * 14);
     await page.mouse.up();
   }
-  await finish(page);
+  if (!unfinished) await finish(page);
 }
 
 /** The newest page and its note, once nothing waits to be read and there are `count` pages besides the samples. */
@@ -383,6 +387,32 @@ const checks = {
     const { version } = clouds.get('cloud-forgotten');
     await second.waitForTimeout(400);
     assert.equal(clouds.get('cloud-forgotten').version, version); // both are content, nothing goes back and forth
+  },
+
+  async 'a sheet that was not finished waits in the copy when Safari has forgotten it'() {
+    const drafts = () => Object.keys(clouds.get('cloud-draft_drafts')?.docs ?? {});
+    const until = async (names) => {
+      for (let tries = 0; tries < 100 && String(drafts()) !== String(names); tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual(drafts(), names);
+    };
+    const first = await visit(await newVisitor(), undefined, 'draft');
+    await draw(first, { lines: 2, wide: 400, unfinished: true });
+    await until(['draft']);
+    await first.context().close();
+
+    const second = await visit(await newVisitor(), undefined, 'draft');
+    await second.getByRole('button', { name: 'Вернуть незаконченный лист' }).click();
+    assert.equal(await second.locator('#done').isEnabled(), true);
+    await finish(second);
+    assert.equal((await reading(second, 1)).page.kind, 'ink');
+    await second.evaluate(() => Object.defineProperty(document, 'hidden', { value: true }) && dispatchEvent(new Event('draft')));
+    await until([]);
+    const third = await visit(await newVisitor(), undefined, 'draft');
+    await reading(third, 1);
+    assert.equal(await third.locator('.offer').count(), 0);
+    const phone = await visit(await newPhone(), undefined, 'draft');
+    await reading(phone, 1);
+    assert.deepEqual([...second.faults, ...third.faults, ...phone.faults], []);
   },
 
   async 'while the copy can not be reached the page says so, and catches up later'() {
