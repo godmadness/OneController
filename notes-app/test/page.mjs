@@ -499,13 +499,18 @@ const checks = {
   async 'of two windows with one notebook only the newest writes'() {
     const context = await newVisitor();
     const first = await visit(context);
+    await draw(first, { lines: 1, wide: 200, unfinished: true });
+    await first.waitForFunction(() => localStorage.draft);
     const second = await visit(context);
     await first.getByText('Тетрадь открыта в другом окне').waitFor();
+    await back(second).waitFor();
     await write(second, 'Из второго окна');
     await first.getByRole('button', { name: 'Продолжить здесь' }).click();
     await second.getByText('Тетрадь открыта в другом окне').waitFor();
     await first.waitForSelector('#sheet .paper');
     assert.equal((await titles(first)).at(-1), 'Из второго окна');
+    await finish(first); // its own sheet is still there, and is not offered again afterwards
+    assert.equal(await first.locator('.offer').count(), 0);
     assert.deepEqual([...first.faults, ...second.faults], []);
   },
 };

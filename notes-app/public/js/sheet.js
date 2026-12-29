@@ -375,8 +375,12 @@ export class Sheet {
   /** The same tab gets its sheet back. A new visit starts blank, with an offer to return to what was left. */
   #findDraft() {
     const draft = readJson('draft');
-    if (draft?.tab === tabId()) this.#open(draft);
-    else if (draft && keep('unfinished', [...left(draft), draft])) keep('draft', null);
+    if (draft?.tab === tabId()) {
+      this.#open(draft);
+      keep('unfinished', left(draft)); // another window may have counted it among those that were left
+    } else if (draft && keep('unfinished', [...left(draft), draft])) {
+      keep('draft', null);
+    }
     this.#offerDraft();
   }
 
@@ -386,8 +390,7 @@ export class Sheet {
     const draft = left().at(-1) ?? this.#found.at(-1);
     if (!draft) return;
     const drop = () => {
-      const others = left(draft);
-      keep('unfinished', others.length ? others : null);
+      keep('unfinished', left(draft));
       this.#found = this.#found.filter(({ tab }) => tab !== draft.tab);
       dispatchEvent(new CustomEvent('draft-gone', { detail: draft.tab }));
       this.#offerDraft();
@@ -422,10 +425,10 @@ function tabId() {
   return (sessionStorage.tab ??= Math.random().toString(36).slice(2));
 }
 
-/** False when there is no room. The sheet itself is still on the screen then. */
-function keep(key, content) {
+/** Takes one sheet, several or none. False when there is no room: the sheet itself is still on the screen then. */
+function keep(key, sheets) {
   try {
-    if (content) localStorage.setItem(key, JSON.stringify(content));
+    if (sheets && sheets.length !== 0) localStorage.setItem(key, JSON.stringify(sheets));
     else localStorage.removeItem(key);
   } catch {
     return false;
