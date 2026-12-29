@@ -30,6 +30,7 @@ export class Sheet {
   #tool = 'pen';
   #saving = false;
   #draftTimer;
+  #found = []; // unfinished sheets that are only in the copy on claude.ai
 
   /** `tools` are the buttons in the bar, by name. `saved(pageId)` is called after «Готово». */
   constructor({ root, tools, saved }) {
@@ -64,7 +65,10 @@ export class Sheet {
     document.addEventListener('keydown', (event) => this.#keyDown(event));
     addEventListener('pagehide', () => this.#keepDraft());
     document.addEventListener('visibilitychange', () => document.hidden && this.#keepDraft());
-    addEventListener('storage', ({ key }) => key === 'unfinished' && this.#offerDraft());
+    addEventListener('drafts-found', ({ detail }) => {
+      this.#found = detail;
+      this.#offerDraft();
+    });
     new ResizeObserver(() => this.fit()).observe(desk);
 
     this.#setPaper(this.#ruling);
@@ -362,36 +366,35 @@ export class Sheet {
 
   #keepDraft() {
     if (this.#saving) return;
-    try {
-      if (this.isBlank) return keep('draft', null);
-      const text = { ...this.#text, value: this.#typed };
-      keep('draft', { tab: tabId(), page: this.#page, paper: this.#ruling, text, ink: this.#ink.pack() });
-    } catch {
-      // Storage is full or switched off. The sheet itself is still on the screen.
-    }
+    const text = { ...this.#text, value: this.#typed };
+    const draft = { tab: tabId(), page: this.#page, paper: this.#ruling, text, ink: this.#ink.pack() };
+    keep('draft', this.isBlank ? null : draft);
   }
 
-  /** The same tab gets its sheet back. A new visit starts blank, with an offer to return to it. */
+  /** The same tab gets its sheet back. A new visit starts blank, with an offer to return to what was left. */
   #findDraft() {
     const draft = readJson('draft');
-    if (!draft) return this.#offerDraft();
-    if (draft.tab === tabId()) return this.#open(draft);
-    keep('unfinished', draft);
-    keep('draft', null);
+    if (draft?.tab === tabId()) this.#open(draft);
+    else if (draft && keep('unfinished', [...left(draft), draft])) keep('draft', null);
     this.#offerDraft();
   }
 
+  /** The last one first, and when that is done with, the one before it. */
   #offerDraft() {
     this.#root.querySelector('.offer')?.remove();
-    const draft = readJson('unfinished');
+    const draft = left().at(-1) ?? this.#found.at(-1);
     if (!draft) return;
     const drop = () => {
-      keep('unfinished', null);
-      offer.remove();
+      const others = left(draft);
+      keep('unfinished', others.length ? others : null);
+      this.#found = this.#found.filter(({ tab }) => tab !== draft.tab);
+      dispatchEvent(new CustomEvent('draft-gone', { detail: draft.tab }));
+      this.#offerDraft();
     };
     const take = () => {
-      drop();
       this.#open(draft);
+      this.#keepDraft();
+      drop();
     };
     const offer = h(
       'div',
@@ -417,10 +420,21 @@ function tabId() {
   return (sessionStorage.tab ??= Math.random().toString(36).slice(2));
 }
 
-function keep(key, draft) {
-  if (draft) localStorage.setItem(key, JSON.stringify(draft));
-  else localStorage.removeItem(key);
+/** False when there is no room. The sheet itself is still on the screen then. */
+function keep(key, content) {
+  try {
+    if (content) localStorage.setItem(key, JSON.stringify(content));
+    else localStorage.removeItem(key);
+  } catch {
+    return false;
+  }
   dispatchEvent(new Event('draft')); // page/draft.js keeps a copy
+  return true;
+}
+
+/** The unfinished sheets of earlier visits, without `one`. The version before this kept a single one. */
+function left(one) {
+  return [].concat(readJson('unfinished') ?? []).filter(({ tab }) => tab !== one?.tab);
 }
 
 function readJson(key) {

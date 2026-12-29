@@ -96,10 +96,10 @@ function storageFor(name) {
   const snapshot = (id, data) => ({ id, exists: Boolean(data), metadata, data: () => data && Object.freeze(data) });
   const rows = (at) => ({
     doc: (id) => ({
-      get: async () => snapshot(id, (await ask(at)).docs[id]),
       set: (data) => ask(`${at}/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
       delete: () => ask(`${at}/${id}`, { method: 'DELETE' }),
     }),
+    get: async () => ({ metadata, docs: Object.entries((await ask(at)).docs).map(([id, data]) => snapshot(id, data)) }),
     onSnapshot(next) {
       let seen;
       const timer = setInterval(async () => {
@@ -389,30 +389,50 @@ const checks = {
     assert.equal(clouds.get('cloud-forgotten').version, version); // both are content, nothing goes back and forth
   },
 
-  async 'a sheet that was not finished waits in the copy when Safari has forgotten it'() {
-    const drafts = () => Object.keys(clouds.get('cloud-draft_drafts')?.docs ?? {});
-    const until = async (names) => {
-      for (let tries = 0; tries < 100 && String(drafts()) !== String(names); tries++) await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.deepEqual(drafts(), names);
+  async 'sheets that were not finished wait in the copy when Safari has forgotten them'() {
+    const inTheCopy = async (count) => {
+      const drafts = () => Object.keys(clouds.get('cloud-draft_drafts')?.docs ?? {}).length;
+      for (let tries = 0; tries < 100 && drafts() !== count; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(drafts(), count);
     };
-    const first = await visit(await newVisitor(), undefined, 'draft');
-    await draw(first, { lines: 2, wide: 400, unfinished: true });
-    await until(['draft']);
-    await first.context().close();
+    const inkOf = async (page) => {
+      await page.waitForFunction(() => localStorage.draft);
+      return page.evaluate(() => JSON.parse(localStorage.draft).ink.map((flat) => flat.map((value) => Math.round(value * 10) / 10)));
+    };
+    const back = (page) => page.getByRole('button', { name: 'Вернуть незаконченный лист' });
+    const inks = [];
+    for (const lines of [2, 1]) {
+      const page = await visit(await newVisitor(), undefined, 'draft');
+      if (inks.length) await back(page).waitFor(); // but another sheet is begun
+      await draw(page, { lines, wide: 400, unfinished: true });
+      inks.push(await inkOf(page));
+      await inTheCopy(inks.length);
+      await page.context().close();
+    }
 
-    const second = await visit(await newVisitor(), undefined, 'draft');
-    await second.getByRole('button', { name: 'Вернуть незаконченный лист' }).click();
-    assert.equal(await second.locator('#done').isEnabled(), true);
-    await finish(second);
-    assert.equal((await reading(second, 1)).page.kind, 'ink');
-    await second.evaluate(() => Object.defineProperty(document, 'hidden', { value: true }) && dispatchEvent(new Event('draft')));
-    await until([]);
-    const third = await visit(await newVisitor(), undefined, 'draft');
-    await reading(third, 1);
-    assert.equal(await third.locator('.offer').count(), 0);
-    const phone = await visit(await newPhone(), undefined, 'draft');
-    await reading(phone, 1);
-    assert.deepEqual([...second.faults, ...third.faults, ...phone.faults], []);
+    const page = await visit(await newVisitor(), undefined, 'draft');
+    for (const count of [1, 2]) {
+      await back(page).click();
+      assert.deepEqual(await inkOf(page), inks.pop());
+      await finish(page);
+      assert.equal((await reading(page, count)).page.kind, 'ink');
+    }
+    await inTheCopy(0);
+    const later = [await visit(await newVisitor(), undefined, 'draft'), await visit(await newPhone(), undefined, 'draft')];
+    for (const each of later) await reading(each, 2);
+    assert.equal(await later[0].locator('.offer').count(), 0);
+    assert.deepEqual([page, ...later].flatMap(({ faults }) => faults), []);
+  },
+
+  async 'a sheet left by the version before is still offered'() {
+    const context = await newVisitor();
+    const sheet = { tab: 'before', page: { width: 1180, height: 750, screen: 750 }, paper: 'grid', text: { value: 'Закон Ома', top: 48, width: 400 }, ink: [] };
+    await context.addInitScript((left) => (localStorage.unfinished ??= left), JSON.stringify(sheet));
+    const page = await visit(context);
+    await page.getByRole('button', { name: 'Вернуть незаконченный лист' }).click();
+    await finish(page);
+    assert.equal((await reading(page, 1)).note.title, 'Закон Ома');
+    assert.equal(await page.evaluate(() => localStorage.unfinished ?? localStorage.draft), undefined);
   },
 
   async 'while the copy can not be reached the page says so, and catches up later'() {
