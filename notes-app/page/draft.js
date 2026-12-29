@@ -7,10 +7,11 @@ const AGAIN = 60_000; // ms to the next try when the storage does not answer
 const MOST = 250_000; // characters, a document holds a little more
 const FINE = 10; // steps in a unit of the page: nobody sees a smaller one
 
-export async function guardDraft(rows) {
+/** `notebook` is the copy of the finished pages. */
+export async function guardDraft(rows, notebook) {
   const there = await patiently(() => read(rows)); // sheet → its text in the copy, the oldest first
   const ours = new Set(JSON.parse(localStorage.getItem('kept') ?? '[]')); // those that this browser answers for
-  const answerFor = (sheet, yes) => {
+  const answerFor = (sheet, yes = true) => {
     ours[yes ? 'add' : 'delete'](sheet);
     localStorage.setItem('kept', JSON.stringify([...ours]));
   };
@@ -20,12 +21,9 @@ export async function guardDraft(rows) {
   const found = [...there].filter(([sheet]) => !here.has(sheet) && !ours.has(sheet) && sheet !== sessionStorage.tab);
   dispatchEvent(new CustomEvent('drafts-found', { detail: found.map(([, text]) => expand(JSON.parse(text))) }));
 
-  let timer;
   let last = 0;
-  let writing = Promise.resolve();
   const write = async () => {
-    const here = sheetsHere();
-    for (const [sheet, content] of here) {
+    for (const [sheet, content] of sheetsHere()) {
       const text = JSON.stringify(compact(content));
       const finishedElsewhere = ours.has(sheet) && !there.has(sheet) && sheet !== sessionStorage.tab;
       if (there.get(sheet) === text || finishedElsewhere) continue;
@@ -34,24 +32,40 @@ export async function guardDraft(rows) {
       last = Date.now();
       await rows.doc(sheet).set({ packed, at: last });
       there.set(sheet, text);
-      answerFor(sheet, true);
+      answerFor(sheet);
     }
-    for (const sheet of ours) {
-      if (here.has(sheet)) continue;
+  };
+  const finished = () => {
+    const here = sheetsHere();
+    return [...ours].filter((sheet) => !here.has(sheet));
+  };
+  const remove = async () => {
+    for (const sheet of finished()) {
       await rows.doc(sheet).delete();
       there.delete(sheet);
       answerFor(sheet, false);
     }
   };
+
+  let timer;
+  let queue = Promise.resolve();
+  const inTurn = (work) => (queue = queue.then(() => patiently(work)));
+  const evenOut = async () => {
+    await inTurn(write);
+    if (!finished().length) return;
+    // The page made of the sheet has to be in the copy first: Safari may be closed right after «Готово».
+    if (await notebook.settled()) inTurn(remove);
+    else timer = setTimeout(evenOut, AGAIN);
+  };
   const soon = () => {
     clearTimeout(timer);
     const hurry = document.hidden || !localStorage.getItem('draft'); // out of sight, or finished
-    const wait = hurry ? 0 : Math.max(0, last + PAUSE - Date.now());
-    timer = setTimeout(() => (writing = writing.then(() => patiently(write))), wait);
+    if (hurry) evenOut();
+    else timer = setTimeout(evenOut, Math.max(0, last + PAUSE - Date.now()));
   };
   addEventListener('draft', soon);
   addEventListener('draft-gone', ({ detail }) => {
-    answerFor(detail, true);
+    answerFor(detail);
     soon();
   });
   soon();

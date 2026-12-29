@@ -48,6 +48,7 @@ export class Cloud {
   #refused = new Map(); // page id or file → { mark, error }: what the storage would not take
   #wanted = false;
   #work = null;
+  #even = false; // after the last round
   #timer;
   #pause = AGAIN;
   #unsubscribe = () => {};
@@ -85,10 +86,11 @@ export class Cloud {
     });
   }
 
-  /** Resolves when the copy has everything, or doesn't take it for now. */
+  /** Resolves when the copy has everything, or with false when it doesn't take it for now. */
   async settled() {
     this.level();
     while (this.#work) await this.#work;
+    return this.#even && !this.#over;
   }
 
   /** A picture that this browser doesn't have. */
@@ -125,9 +127,11 @@ export class Cloud {
       try {
         while (!this.#over && (await this.#step()));
         const [refusal] = this.#refused.values();
-        this.#tell({ level: !refusal, problem: refusal?.error ?? null });
+        this.#even = !refusal;
+        this.#tell({ level: this.#even, problem: refusal?.error ?? null });
         this.#pause = AGAIN;
       } catch (error) {
+        this.#even = false;
         this.#tell({ level: false, problem: error });
         this.#timer = setTimeout(() => this.level(), this.#pause);
         this.#pause = Math.min(2 * this.#pause, SELDOM);

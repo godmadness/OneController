@@ -89,12 +89,15 @@ class PageStore {
   }
 }
 
+// Not today: the samples come anew when Safari has forgotten the notebook, and «что я записал сегодня?» is not about them.
+const SAMPLES_DATE = new Date('2026-09-01T12:00:00Z');
+
 /** The notebook of this browser. If it can't be read now, it is left alone and a new one lives in memory. */
 async function openNotebook(reader) {
   const open = async (box) => {
     const store = new PageStore(box);
     if (!(await store.load())) {
-      const samples = await Library.open({ store, reader: createStub() });
+      const samples = await Library.open({ store, reader: createStub(), now: () => SAMPLES_DATE });
       await fill(samples);
       await samples.idle();
     }
@@ -114,9 +117,10 @@ async function keepCopy({ store, library }) {
   try {
     const storage = await reachStorage();
     if (storage) {
+      cloud = new Cloud(storage, { library, store, tell: copyChanged });
       const hasSheet = document.querySelector('#sheet .paper'); // a phone has none
-      if (hasSheet) guardDraft(storage.drafts).catch((error) => console.warn('No copy of the draft:', error));
-      return (cloud = new Cloud(storage, { library, store, tell: copyChanged }));
+      if (hasSheet) guardDraft(storage.drafts, cloud).catch((error) => console.warn('No copy of the draft:', error));
+      return cloud;
     }
     if (window.claude) toast('Копии на claude.ai нет: записи живут только в этом браузере.');
   } catch (error) {

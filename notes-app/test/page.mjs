@@ -89,7 +89,7 @@ function claudeFor(answers) {
 /** What claude.use gives for the storage. Visits with the same name share it, like the devices of one person. */
 function storageFor(name) {
   const ask = async (address, how) => {
-    if (how && window.trouble) throw window.trouble;
+    if (how && window.trouble && !address.includes('_drafts')) throw window.trouble;
     return (await fetch(address, how)).json();
   };
   const metadata = { fromCache: false, hasPendingWrites: false };
@@ -202,6 +202,15 @@ async function copied(name, count) {
   }
   throw new Error(`the copy has not come to ${count} pages`);
 }
+
+/** Waits until the copy has `count` sheets that are not finished. */
+async function drafted(name, count) {
+  const drafts = () => Object.keys(clouds.get(`cloud-${name}_drafts`)?.docs ?? {}).length;
+  for (let tries = 0; tries < 100 && drafts() !== count; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(drafts(), count);
+}
+
+const back = (page) => page.getByRole('button', { name: 'Вернуть незаконченный лист' });
 
 const SEEN = 'Конспект про волны.\n• Рисунок: семь волн.\n• Стрелка ведёт к гребню.';
 const FILED = { notes: [{ title: 'Волны', topic: 'Физика', related: ['n2', 'n999'], doubt: '', sure: true }] };
@@ -390,16 +399,11 @@ const checks = {
   },
 
   async 'sheets that were not finished wait in the copy when Safari has forgotten them'() {
-    const inTheCopy = async (count) => {
-      const drafts = () => Object.keys(clouds.get('cloud-draft_drafts')?.docs ?? {}).length;
-      for (let tries = 0; tries < 100 && drafts() !== count; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.equal(drafts(), count);
-    };
+    const inTheCopy = (count) => drafted('draft', count);
     const inkOf = async (page) => {
       await page.waitForFunction(() => localStorage.draft);
       return page.evaluate(() => JSON.parse(localStorage.draft).ink.map((flat) => flat.map((value) => Math.round(value * 10) / 10)));
     };
-    const back = (page) => page.getByRole('button', { name: 'Вернуть незаконченный лист' });
     const inks = [];
     for (const lines of [2, 1]) {
       const page = await visit(await newVisitor(), undefined, 'draft');
@@ -424,12 +428,28 @@ const checks = {
     assert.deepEqual([page, ...later].flatMap(({ faults }) => faults), []);
   },
 
+  async 'a finished sheet stays in the copy until the page made of it is there'() {
+    const page = await visit(await newVisitor(), undefined, 'gap');
+    await draw(page, { lines: 1, wide: 200, unfinished: true });
+    await drafted('gap', 1);
+    await page.evaluate(() => (window.trouble = { code: 'unavailable', message: 'later' }));
+    await finish(page);
+    await page.waitForTimeout(300);
+    await page.context().close(); // and Safari forgets
+    const again = await visit(await newVisitor(), undefined, 'gap');
+    await back(again).click();
+    await finish(again);
+    await copied('gap', 1);
+    await drafted('gap', 0);
+    assert.deepEqual([...page.faults, ...again.faults], []);
+  },
+
   async 'a sheet left by the version before is still offered'() {
     const context = await newVisitor();
     const sheet = { tab: 'before', page: { width: 1180, height: 750, screen: 750 }, paper: 'grid', text: { value: 'Закон Ома', top: 48, width: 400 }, ink: [] };
     await context.addInitScript((left) => (localStorage.unfinished ??= left), JSON.stringify(sheet));
     const page = await visit(context);
-    await page.getByRole('button', { name: 'Вернуть незаконченный лист' }).click();
+    await back(page).click();
     await finish(page);
     assert.equal((await reading(page, 1)).note.title, 'Закон Ома');
     assert.equal(await page.evaluate(() => localStorage.unfinished ?? localStorage.draft), undefined);

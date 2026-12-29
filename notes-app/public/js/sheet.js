@@ -352,6 +352,7 @@ export class Sheet {
     this.#scroller.scrollTop = 0;
     this.fit();
     clearTimeout(this.#draftTimer);
+    sessionStorage.removeItem('tab'); // the next one is another sheet
     keep('draft', null);
     this.#offerDraft();
   }
@@ -392,6 +393,7 @@ export class Sheet {
       this.#offerDraft();
     };
     const take = () => {
+      sessionStorage.tab = draft.tab;
       this.#open(draft);
       this.#keepDraft();
       drop();
